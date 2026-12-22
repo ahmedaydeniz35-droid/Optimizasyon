@@ -14,10 +14,12 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
-import androidx.compose.material.icons.filled.ArrowForward
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Redo
@@ -29,6 +31,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
@@ -42,7 +45,10 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -50,18 +56,18 @@ import org.json.JSONArray
 import org.json.JSONObject
 import kotlin.math.roundToInt
 
-enum class DragTool { DIKEY_KAYIT, YATAY_KAYIT }
-enum class KayitSplitMode(val label: String, val parts: Int) { HALF("1/2 Ortadan", 2), THIRD("1/3 Üç Eşit", 3) }
-enum class ArrowDir { LEFT, RIGHT }
-enum class CellContent { EMPTY, DOOR, SASH }
+private enum class DragTool { DIKEY_KAYIT, YATAY_KAYIT }
+private enum class KayitSplitMode(val label: String, val parts: Int) { HALF("1/2 Ortadan", 2), THIRD("1/3 Üç Eşit", 3) }
+private enum class ArrowDir { LEFT, RIGHT }
+private enum class CellContent { DOOR, SASH }
 
-data class SashOrDoor(
+private data class SashOrDoor(
     val type: CellContent,
-    val arrowDir: ArrowDir = ArrowDir.LEFT, // Ok sola -> sağa açılır (kol sağda), Ok sağa -> sola açılır (kol solda)
+    val arrowDir: ArrowDir = ArrowDir.LEFT, // Ok sola -> sağa açılır (kol sağda, menteşe solda)
     val hasThreshold: Boolean = true
 )
 
-data class CellNode(
+private data class CellNode(
     val id: String,
     val widthMm: Int,
     val heightMm: Int,
@@ -70,7 +76,7 @@ data class CellNode(
     val content: SashOrDoor? = null
 )
 
-data class PozItem(
+private data class PozItem(
     val id: String,
     val title: String,
     val widthMm: Int,
@@ -79,23 +85,22 @@ data class PozItem(
     val root: CellNode
 )
 
-data class SavedProject(
+private data class SavedProject(
     val id: String,
     val customerName: String,
     val updatedAt: Long,
     val pozlar: List<PozItem>
 )
 
-data class CutPiece(val label: String, val lengthMm: Int)
-data class StockBarPlan(val barIndex: Int, val stockMm: Int, val pieces: List<CutPiece>, val wasteMm: Int)
+private data class CutPiece(val label: String, val lengthMm: Int)
+private data class StockBarPlan(val barIndex: Int, val stockMm: Int, val pieces: List<CutPiece>, val wasteMm: Int)
 
-data class ProjectReport(
+private data class ProjectReport(
     val kasaMeters: Double,
     val kayitMeters: Double,
     val kanatMeters: Double,
     val esikDusulenMeters: Double,
     val esikSilinenAdet: Int,
-    val stockBarLengthMm: Int,
     val kasaBars: List<StockBarPlan>,
     val kayitBars: List<StockBarPlan>,
     val kanatBars: List<StockBarPlan>
@@ -107,9 +112,10 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(
-                    primary = Color(0xFF1F4E78),
-                    secondary = Color(0xFF2E7D32),
-                    surface = Color(0xFFF3F6F9)
+                    primary = Color(0xFF16324F),
+                    secondary = Color(0xFF2B6CB0),
+                    background = Color(0xFFE9EEF3),
+                    surface = Color(0xFFFDFEFE)
                 )
             ) {
                 AydenizApp()
@@ -119,53 +125,37 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
-fun AydenizApp() {
+private fun AydenizApp() {
     val context = LocalContext.current
     var savedProjects by remember { mutableStateOf(loadProjects(context)) }
     var activeProject by remember { mutableStateOf<SavedProject?>(null) }
     var customerInput by remember { mutableStateOf("") }
 
     if (activeProject == null) {
-        StartScreen(
+        HomeScreen(
             customerInput = customerInput,
-            onCustomerInputChange = { customerInput = it },
-            savedProjects = savedProjects,
+            onCustomerChange = { customerInput = it },
+            projects = savedProjects,
             onStartNew = { name ->
-                val cleanName = name.trim().ifEmpty { "Müşteri" }
-                val firstPoz = PozItem(
-                    id = "poz_1",
-                    title = "Poz 1",
-                    widthMm = 3200,
-                    heightMm = 2700,
-                    profileSeries = "Aldoks",
-                    root = CellNode("root", 3200, 2700)
-                )
-                activeProject = SavedProject(
-                    id = "proj_${System.currentTimeMillis()}",
-                    customerName = cleanName,
-                    updatedAt = System.currentTimeMillis(),
-                    pozlar = listOf(firstPoz)
-                )
+                val clean = name.trim().ifEmpty { "Müşteri" }
+                val poz1 = PozItem("poz_1", "Poz 1", 3200, 2700, "Aldoks", CellNode("root", 3200, 2700))
+                activeProject = SavedProject("proj_${System.currentTimeMillis()}", clean, System.currentTimeMillis(), listOf(poz1))
             },
-            onOpenProject = { proj -> activeProject = proj },
-            onDeleteProject = { projId ->
-                savedProjects = savedProjects.filterNot { it.id == projId }
+            onOpen = { activeProject = it },
+            onDelete = { id ->
+                savedProjects = savedProjects.filterNot { it.id == id }
                 saveProjects(context, savedProjects)
             }
         )
     } else {
-        WorkspaceScreen(
+        EditorScreen(
             project = activeProject!!,
-            onBackToHome = { activeProject = null },
-            onSaveProject = { updated ->
+            onBack = { activeProject = null },
+            onSave = { updated ->
                 val stamped = updated.copy(updatedAt = System.currentTimeMillis())
                 activeProject = stamped
-                val existingIdx = savedProjects.indexOfFirst { it.id == stamped.id }
-                savedProjects = if (existingIdx >= 0) {
-                    savedProjects.toMutableList().apply { set(existingIdx, stamped) }
-                } else {
-                    listOf(stamped) + savedProjects
-                }
+                val idx = savedProjects.indexOfFirst { it.id == stamped.id }
+                savedProjects = if (idx >= 0) savedProjects.toMutableList().apply { set(idx, stamped) } else listOf(stamped) + savedProjects
                 saveProjects(context, savedProjects)
             }
         )
@@ -174,89 +164,67 @@ fun AydenizApp() {
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun StartScreen(
+private fun HomeScreen(
     customerInput: String,
-    onCustomerInputChange: (String) -> Unit,
-    savedProjects: List<SavedProject>,
+    onCustomerChange: (String) -> Unit,
+    projects: List<SavedProject>,
     onStartNew: (String) -> Unit,
-    onOpenProject: (SavedProject) -> Unit,
-    onDeleteProject: (String) -> Unit
+    onOpen: (SavedProject) -> Unit,
+    onDelete: (String) -> Unit
 ) {
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("Aydeniz Metal • Projeler", color = Color.White, fontWeight = FontWeight.Bold) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF1F4E78))
+                title = { Text("Aydeniz Metal", color = Color.White, fontWeight = FontWeight.Bold) },
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF16324F))
             )
         }
     ) { padding ->
         LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .background(Color(0xFFF3F6F9)),
-            contentPadding = PaddingValues(14.dp),
+            modifier = Modifier.fillMaxSize().padding(padding).background(Color(0xFFE9EEF3)),
+            contentPadding = PaddingValues(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item {
-                Card(shape = RoundedCornerShape(14.dp)) {
-                    Column(
-                        modifier = Modifier.padding(14.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        Text("Yeni Müşteri Projesi", fontWeight = FontWeight.Bold, fontSize = 17.sp)
+                Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp, color = Color.White) {
+                    Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Text("Yeni Müşteri Projesi", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF16324F))
                         OutlinedTextField(
                             value = customerInput,
-                            onValueChange = onCustomerInputChange,
-                            label = { Text("Müşteri İsmi") },
-                            placeholder = { Text("Örn: Ahmet Bey / Karşıyaka Villa") },
+                            onValueChange = onCustomerChange,
+                            label = { Text("Müşteri / İş Adı") },
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
                         Button(
                             onClick = { onStartNew(customerInput) },
-                            modifier = Modifier.fillMaxWidth().height(48.dp),
-                            shape = RoundedCornerShape(10.dp)
+                            modifier = Modifier.fillMaxWidth().height(50.dp),
+                            shape = RoundedCornerShape(12.dp)
                         ) {
-                            Icon(Icons.Default.Add, contentDescription = null)
+                            Icon(Icons.Default.Add, null)
                             Spacer(Modifier.width(6.dp))
-                            Text("Hazır Çerçeve ile Başla")
+                            Text("Hazır Çerçeveyi Aç", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
             }
-
             item {
-                Text("Kayıtlı Projeler (${savedProjects.size})", fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                Text("Kayıtlı Projeler", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Color(0xFF334155))
             }
-
-            if (savedProjects.isEmpty()) {
-                item {
-                    Card(shape = RoundedCornerShape(12.dp)) {
-                        Text(
-                            "Henüz kayıtlı proje yok. Yukarıdan müşteri ismi girip başlayabilirsin.",
-                            modifier = Modifier.padding(14.dp),
-                            color = Color(0xFF546E7A)
-                        )
-                    }
-                }
-            } else {
-                items(savedProjects, key = { it.id }) { proj ->
-                    Card(
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier.fillMaxWidth().clickable { onOpenProject(proj) }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(14.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(proj.customerName, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                Text("${proj.pozlar.size} Poz • Devam etmek için dokun", fontSize = 12.sp, color = Color(0xFF546E7A))
-                            }
-                            IconButton(onClick = { onDeleteProject(proj.id) }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Sil", tint = Color(0xFFC62828))
-                            }
+            items(projects, key = { it.id }) { proj ->
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    shadowElevation = 2.dp,
+                    color = Color.White,
+                    modifier = Modifier.fillMaxWidth().clickable { onOpen(proj) }
+                ) {
+                    Row(modifier = Modifier.padding(14.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(proj.customerName, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = Color(0xFF0F172A))
+                            Text("${proj.pozlar.size} Poz", fontSize = 13.sp, color = Color(0xFF64748B))
+                        }
+                        IconButton(onClick = { onDelete(proj.id) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Sil", tint = Color(0xFFB91C1C))
                         }
                     }
                 }
@@ -267,277 +235,231 @@ private fun StartScreen(
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun WorkspaceScreen(
+private fun EditorScreen(
     project: SavedProject,
-    onBackToHome: () -> Unit,
-    onSaveProject: (SavedProject) -> Unit
+    onBack: () -> Unit,
+    onSave: (SavedProject) -> Unit
 ) {
+    val focusManager = LocalFocusManager.current
     var pozlar by remember(project.id) { mutableStateOf(project.pozlar) }
     var activePozIndex by remember(project.id) { mutableStateOf(0) }
     val currentPoz = pozlar.getOrElse(activePozIndex) { pozlar.first() }
 
-    // Undo / Redo yığınları (aktif poz için)
+    var widthDraft by remember(currentPoz.id, currentPoz.widthMm) { mutableStateOf(currentPoz.widthMm.toString()) }
+    var heightDraft by remember(currentPoz.id, currentPoz.heightMm) { mutableStateOf(currentPoz.heightMm.toString()) }
+
     var undoStack by remember(currentPoz.id) { mutableStateOf(listOf<CellNode>()) }
     var redoStack by remember(currentPoz.id) { mutableStateOf(listOf<CellNode>()) }
 
     var selectedId by remember(currentPoz.id) { mutableStateOf<String?>(null) }
     var kayitMode by remember { mutableStateOf(KayitSplitMode.HALF) }
-    var activeTab by remember { mutableStateOf(0) } // 0: Çizim, 1: Malzeme & Optimizasyon
-    var saveMessage by remember { mutableStateOf<String?>(null) }
+    var activeTab by remember { mutableStateOf(0) }
+    var statusNote by remember { mutableStateOf<String?>(null) }
 
-    // Sürükle-bırak durumu
     var activeDragTool by remember { mutableStateOf<DragTool?>(null) }
     var dragPos by remember { mutableStateOf(Offset.Zero) }
     var canvasBounds by remember { mutableStateOf(Rect.Zero) }
     var dropTargetId by remember { mutableStateOf<String?>(null) }
 
-    // Ölçü düzenleme
     var editingNode by remember { mutableStateOf<CellNode?>(null) }
-    var editWText by remember { mutableStateOf("") }
-    var editHText by remember { mutableStateOf("") }
+    var nodeWText by remember { mutableStateOf("") }
+    var nodeHText by remember { mutableStateOf("") }
 
-    fun updateCurrentPoz(transform: (PozItem) -> PozItem, pushUndo: Boolean = true) {
+    fun mutatePoz(transform: (PozItem) -> PozItem, recordUndo: Boolean = true) {
         val oldRoot = currentPoz.root
-        val updatedPoz = transform(currentPoz)
-        if (pushUndo && updatedPoz.root != oldRoot) {
+        val next = transform(currentPoz)
+        if (recordUndo && next.root != oldRoot) {
             undoStack = (undoStack + oldRoot).takeLast(30)
             redoStack = emptyList()
         }
-        pozlar = pozlar.mapIndexed { idx, item -> if (idx == activePozIndex) updatedPoz else item }
-        saveMessage = null
+        pozlar = pozlar.mapIndexed { i, item -> if (i == activePozIndex) next else item }
+        statusNote = null
     }
 
-    fun undo() {
-        if (undoStack.isEmpty()) return
-        val prev = undoStack.last()
-        undoStack = undoStack.dropLast(1)
-        redoStack = redoStack + currentPoz.root
-        pozlar = pozlar.mapIndexed { idx, item -> if (idx == activePozIndex) item.copy(root = prev) else item }
+    fun applyFrameSizeDraft() {
+        val w = widthDraft.trim().toIntOrNull()
+        val h = heightDraft.trim().toIntOrNull()
+        if (w == null || h == null || w < 300 || h < 300) {
+            statusNote = "En az 300 mm gir"
+            return
+        }
+        val cleanW = w.coerceAtMost(12000)
+        val cleanH = h.coerceAtMost(8000)
+        widthDraft = cleanW.toString()
+        heightDraft = cleanH.toString()
+        mutatePoz({ it.copy(widthMm = cleanW, heightMm = cleanH, root = resizeTree(it.root, cleanW, cleanH)) })
+        focusManager.clearFocus()
+        statusNote = "Kasa ölçüsü uygulandı"
     }
 
-    fun redo() {
-        if (redoStack.isEmpty()) return
-        val next = redoStack.last()
-        redoStack = redoStack.dropLast(1)
-        undoStack = undoStack + currentPoz.root
-        pozlar = pozlar.mapIndexed { idx, item -> if (idx == activePozIndex) item.copy(root = next) else item }
-    }
-
-    fun applyKayitDrop(targetId: String, tool: DragTool) {
+    fun applyKayit(targetId: String, tool: DragTool) {
         val axis = if (tool == DragTool.YATAY_KAYIT) "H" else "V"
-        updateCurrentPoz({ poz ->
-            poz.copy(root = splitNode(poz.root, targetId, axis, kayitMode))
-        })
+        mutatePoz({ it.copy(root = splitNode(it.root, targetId, axis, kayitMode)) })
         selectedId = targetId
     }
 
-    fun applyDoorOrSash(type: CellContent, arrowDir: ArrowDir) {
+    fun applyContent(type: CellContent, dir: ArrowDir) {
         val targetId = selectedId ?: findFirstLeafId(currentPoz.root) ?: return
-        updateCurrentPoz({ poz ->
-            poz.copy(root = setContentOnLeaf(poz.root, targetId, SashOrDoor(type, arrowDir, hasThreshold = true)))
-        })
+        mutatePoz({ it.copy(root = setContentOnLeaf(it.root, targetId, SashOrDoor(type, dir, hasThreshold = true))) })
         selectedId = targetId
     }
 
-    val report = remember(pozlar) { computeProjectReport(pozlar, stockBarLengthMm = 6000) }
+    val report = remember(pozlar) { computeReport(pozlar, 6000) }
 
     Scaffold(
         topBar = {
             TopAppBar(
                 navigationIcon = {
-                    IconButton(onClick = onBackToHome) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Projeler", tint = Color.White)
-                    }
+                    IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, null, tint = Color.White) }
                 },
                 title = {
                     Column {
-                        Text(project.customerName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 17.sp)
-                        Text("${currentPoz.title} • ${currentPoz.widthMm}×${currentPoz.heightMm} mm", color = Color.White.copy(alpha = 0.85f), fontSize = 12.sp)
+                        Text(project.customerName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                        Text("${currentPoz.title} • ${currentPoz.profileSeries}", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
                     }
                 },
                 actions = {
-                    IconButton(onClick = { undo() }, enabled = undoStack.isNotEmpty()) {
-                        Icon(Icons.Default.Undo, contentDescription = "Geri Al", tint = Color.White)
-                    }
-                    IconButton(onClick = { redo() }, enabled = redoStack.isNotEmpty()) {
-                        Icon(Icons.Default.Redo, contentDescription = "İleri Al", tint = Color.White)
-                    }
                     IconButton(onClick = {
-                        onSaveProject(project.copy(pozlar = pozlar))
-                        saveMessage = "Kaydedildi"
-                    }) {
-                        Icon(Icons.Default.Save, contentDescription = "Kaydet", tint = Color.White)
-                    }
+                        if (undoStack.isNotEmpty()) {
+                            val prev = undoStack.last()
+                            undoStack = undoStack.dropLast(1)
+                            redoStack = redoStack + currentPoz.root
+                            pozlar = pozlar.mapIndexed { i, p -> if (i == activePozIndex) p.copy(root = prev) else p }
+                        }
+                    }, enabled = undoStack.isNotEmpty()) { Icon(Icons.Default.Undo, null, tint = Color.White) }
+                    IconButton(onClick = {
+                        if (redoStack.isNotEmpty()) {
+                            val next = redoStack.last()
+                            redoStack = redoStack.dropLast(1)
+                            undoStack = undoStack + currentPoz.root
+                            pozlar = pozlar.mapIndexed { i, p -> if (i == activePozIndex) p.copy(root = next) else p }
+                        }
+                    }, enabled = redoStack.isNotEmpty()) { Icon(Icons.Default.Redo, null, tint = Color.White) }
+                    IconButton(onClick = {
+                        onSave(project.copy(pozlar = pozlar))
+                        statusNote = "Kaydedildi"
+                    }) { Icon(Icons.Default.Save, null, tint = Color.White) }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF1F4E78))
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF16324F))
             )
         }
     ) { padding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding)
-                .background(Color(0xFFF3F6F9))
-        ) {
+        Box(modifier = Modifier.fillMaxSize().padding(padding).background(Color(0xFFE9EEF3))) {
             LazyColumn(
                 modifier = Modifier.fillMaxSize(),
                 contentPadding = PaddingValues(12.dp),
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                // Poz sekmeleri + Poz Ekle
                 item {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        pozlar.forEachIndexed { idx, p ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        pozlar.forEachIndexed { i, p ->
                             FilterChip(
-                                selected = idx == activePozIndex,
-                                onClick = {
-                                    activePozIndex = idx
-                                    selectedId = null
-                                },
+                                selected = i == activePozIndex,
+                                onClick = { activePozIndex = i; selectedId = null },
                                 label = { Text(p.title) }
                             )
                         }
-                        FilledTonalButton(
-                            onClick = {
-                                val nextNum = pozlar.size + 1
-                                val newPoz = PozItem(
-                                    id = "poz_${System.currentTimeMillis()}",
-                                    title = "Poz $nextNum",
-                                    widthMm = currentPoz.widthMm,
-                                    heightMm = currentPoz.heightMm,
-                                    profileSeries = currentPoz.profileSeries,
-                                    root = CellNode("root", currentPoz.widthMm, currentPoz.heightMm)
-                                )
-                                pozlar = pozlar + newPoz
-                                activePozIndex = pozlar.lastIndex
-                                selectedId = null
-                            },
-                            contentPadding = PaddingValues(horizontal = 10.dp)
-                        ) {
-                            Icon(Icons.Default.Add, null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Poz Ekle")
-                        }
+                        FilledTonalButton(onClick = {
+                            val next = PozItem(
+                                id = "poz_${System.currentTimeMillis()}",
+                                title = "Poz ${pozlar.size + 1}",
+                                widthMm = currentPoz.widthMm,
+                                heightMm = currentPoz.heightMm,
+                                profileSeries = currentPoz.profileSeries,
+                                root = CellNode("root", currentPoz.widthMm, currentPoz.heightMm)
+                            )
+                            pozlar = pozlar + next
+                            activePozIndex = pozlar.lastIndex
+                            selectedId = null
+                        }) { Text("+ Poz") }
                     }
                 }
 
-                // Ekran modu: Çizim vs Malzeme & Kesim Optimizasyonu
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        FilterChip(
-                            selected = activeTab == 0,
-                            onClick = { activeTab = 0 },
-                            label = { Text("Çizim & Düzen") }
-                        )
-                        FilterChip(
-                            selected = activeTab == 1,
-                            onClick = { activeTab = 1 },
-                            label = { Text("Malzeme & Kesim Optimizasyonu") }
-                        )
-                        if (saveMessage != null) {
-                            Text(saveMessage!!, color = Color(0xFF2E7D32), fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterVertically))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        FilterChip(selected = activeTab == 0, onClick = { activeTab = 0 }, label = { Text("Çizim") })
+                        FilterChip(selected = activeTab == 1, onClick = { activeTab = 1 }, label = { Text("Malzeme & Kesim") })
+                        if (statusNote != null) {
+                            Text(statusNote!!, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF16324F))
                         }
                     }
                 }
 
                 if (activeTab == 0) {
-                    // Çerçeve ölçü & seri
                     item {
-                        Card(shape = RoundedCornerShape(12.dp)) {
+                        Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp, color = Color.White) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     OutlinedTextField(
-                                        value = currentPoz.widthMm.toString(),
-                                        onValueChange = { txt ->
-                                            txt.toIntOrNull()?.coerceIn(400, 9000)?.let { w ->
-                                                updateCurrentPoz({ it.copy(widthMm = w, root = resizeTree(it.root, w, it.heightMm)) })
-                                            }
-                                        },
+                                        value = widthDraft,
+                                        onValueChange = { s -> if (s.all { it.isDigit() } && s.length <= 5) widthDraft = s },
                                         label = { Text("Genişlik (mm)") },
                                         singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                                        keyboardActions = KeyboardActions(onDone = { applyFrameSizeDraft() }),
                                         modifier = Modifier.weight(1f)
                                     )
                                     OutlinedTextField(
-                                        value = currentPoz.heightMm.toString(),
-                                        onValueChange = { txt ->
-                                            txt.toIntOrNull()?.coerceIn(400, 6000)?.let { h ->
-                                                updateCurrentPoz({ it.copy(heightMm = h, root = resizeTree(it.root, it.widthMm, h)) })
-                                            }
-                                        },
+                                        value = heightDraft,
+                                        onValueChange = { s -> if (s.all { it.isDigit() } && s.length <= 5) heightDraft = s },
                                         label = { Text("Yükseklik (mm)") },
                                         singleLine = true,
+                                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                                        keyboardActions = KeyboardActions(onDone = { applyFrameSizeDraft() }),
                                         modifier = Modifier.weight(1f)
                                     )
+                                    Button(onClick = { applyFrameSizeDraft() }, modifier = Modifier.height(54.dp)) {
+                                        Icon(Icons.Default.Check, contentDescription = "Uygula")
+                                    }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Kayıt Bölme:", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                                    KayitSplitMode.entries.forEach { m ->
-                                        FilterChip(
-                                            selected = kayitMode == m,
-                                            onClick = { kayitMode = m },
-                                            label = { Text(m.label) }
-                                        )
+                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    KayitSplitMode.entries.forEach { mode ->
+                                        FilterChip(selected = kayitMode == mode, onClick = { kayitMode = mode }, label = { Text(mode.label) })
                                     }
                                     Spacer(Modifier.weight(1f))
                                     TextButton(onClick = {
                                         val nextSeries = if (currentPoz.profileSeries == "Aldoks") "C60" else "Aldoks"
-                                        updateCurrentPoz({ it.copy(profileSeries = nextSeries) }, pushUndo = false)
-                                    }) {
-                                        Text(currentPoz.profileSeries)
-                                    }
+                                        mutatePoz({ it.copy(profileSeries = nextSeries) }, recordUndo = false)
+                                    }) { Text(currentPoz.profileSeries, fontWeight = FontWeight.Bold) }
                                 }
                             }
                         }
                     }
 
-                    // Sürükle-bırak kayıtlar
                     item {
-                        Card(shape = RoundedCornerShape(12.dp)) {
+                        Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp, color = Color.White) {
                             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                Text("Sürükle-Bırak Kayıt", fontWeight = FontWeight.Bold, fontSize = 14.sp)
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    DragChip(
-                                        text = "Dikey Kayıt",
-                                        color = Color(0xFF1F4E78),
-                                        modifier = Modifier.weight(1f),
+                                    DragChip("Dikey Kayıt", Color(0xFF16324F), Modifier.weight(1f),
                                         onStart = { activeDragTool = DragTool.DIKEY_KAYIT; dragPos = it },
                                         onMove = { dragPos = it; dropTargetId = findLeafAtPoint(currentPoz.root, canvasBounds, it) },
                                         onEnd = {
-                                            val t = dropTargetId ?: selectedId ?: "root"
-                                            applyKayitDrop(t, DragTool.DIKEY_KAYIT)
+                                            val t = dropTargetId ?: selectedId ?: findFirstLeafId(currentPoz.root) ?: "root"
+                                            applyKayit(t, DragTool.DIKEY_KAYIT)
                                             activeDragTool = null; dropTargetId = null
                                         }
                                     )
-                                    DragChip(
-                                        text = "Yatay Kayıt",
-                                        color = Color(0xFF37474F),
-                                        modifier = Modifier.weight(1f),
+                                    DragChip("Yatay Kayıt", Color(0xFF334155), Modifier.weight(1f),
                                         onStart = { activeDragTool = DragTool.YATAY_KAYIT; dragPos = it },
                                         onMove = { dragPos = it; dropTargetId = findLeafAtPoint(currentPoz.root, canvasBounds, it) },
                                         onEnd = {
-                                            val t = dropTargetId ?: selectedId ?: "root"
-                                            applyKayitDrop(t, DragTool.YATAY_KAYIT)
+                                            val t = dropTargetId ?: selectedId ?: findFirstLeafId(currentPoz.root) ?: "root"
+                                            applyKayit(t, DragTool.YATAY_KAYIT)
                                             activeDragTool = null; dropTargetId = null
                                         }
                                     )
                                 }
-
-                                Text("Doğrudan Kapı / Kanat Ekle (Ok sola → sağa açılır, ok sağa → sola açılır)", fontSize = 12.sp, color = Color(0xFF455A64))
                                 Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Button(onClick = { applyDoorOrSash(CellContent.DOOR, ArrowDir.LEFT) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) {
+                                    Button(onClick = { applyContent(CellContent.DOOR, ArrowDir.LEFT) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) {
                                         Text("Kapı Sola", fontSize = 11.sp)
                                     }
-                                    Button(onClick = { applyDoorOrSash(CellContent.DOOR, ArrowDir.RIGHT) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) {
+                                    Button(onClick = { applyContent(CellContent.DOOR, ArrowDir.RIGHT) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) {
                                         Text("Kapı Sağa", fontSize = 11.sp)
                                     }
-                                    FilledTonalButton(onClick = { applyDoorOrSash(CellContent.SASH, ArrowDir.LEFT) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) {
+                                    FilledTonalButton(onClick = { applyContent(CellContent.SASH, ArrowDir.LEFT) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) {
                                         Text("Kanat Sola", fontSize = 11.sp)
                                     }
-                                    FilledTonalButton(onClick = { applyDoorOrSash(CellContent.SASH, ArrowDir.RIGHT) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) {
+                                    FilledTonalButton(onClick = { applyContent(CellContent.SASH, ArrowDir.RIGHT) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) {
                                         Text("Kanat Sağa", fontSize = 11.sp)
                                     }
                                 }
@@ -545,89 +467,79 @@ private fun WorkspaceScreen(
                         }
                     }
 
-                    // 3D görünümlü çerçeve çizimi
+                    // 3D Alüminyum Cephe Görünümü
                     item {
-                        Card(
-                            shape = RoundedCornerShape(14.dp),
-                            modifier = Modifier.shadow(6.dp, RoundedCornerShape(14.dp))
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            shadowElevation = 8.dp,
+                            color = Color(0xFFD6DEE6),
+                            modifier = Modifier.fillMaxWidth()
                         ) {
-                            val aspect = (currentPoz.widthMm.toFloat() / currentPoz.heightMm.toFloat()).coerceIn(0.45f, 1.85f)
+                            val ratio = (currentPoz.widthMm.toFloat() / currentPoz.heightMm.toFloat()).coerceIn(0.45f, 1.8f)
                             Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(12.dp)
-                                    .aspectRatio(aspect)
+                                    .padding(14.dp)
+                                    .aspectRatio(ratio)
+                                    .shadow(10.dp, RoundedCornerShape(6.dp))
                                     .background(
                                         Brush.linearGradient(
-                                            listOf(Color(0xFFD8E6F2), Color(0xFFF7FAFC), Color(0xFFC3D5E4))
+                                            listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0F172A))
                                         ),
                                         RoundedCornerShape(6.dp)
                                     )
-                                    .border(5.dp, Color(0xFF263238), RoundedCornerShape(6.dp))
+                                    .padding(8.dp)
                                     .onGloballyPositioned { canvasBounds = it.boundsInRoot() }
                             ) {
-                                Tree3DView(
+                                ProfileTree3D(
                                     node = currentPoz.root,
                                     selectedId = selectedId,
                                     dropTargetId = dropTargetId,
                                     onSelect = { selectedId = it.id },
-                                    onEditSize = {
+                                    onEdit = {
                                         editingNode = it
-                                        editWText = it.widthMm.toString()
-                                        editHText = it.heightMm.toString()
+                                        nodeWText = it.widthMm.toString()
+                                        nodeHText = it.heightMm.toString()
                                     }
                                 )
                             }
                         }
                     }
 
-                    // Seçili bölme aksiyonları (Ölçü değiştir, Eşik Sil / Geri Getir, Temizle)
                     item {
-                        val selNode = selectedId?.let { findNode(currentPoz.root, it) }
-                        if (selNode != null) {
-                            Card(shape = RoundedCornerShape(12.dp)) {
+                        val sel = selectedId?.let { findNode(currentPoz.root, it) }
+                        if (sel != null) {
+                            Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp, color = Color.White) {
                                 Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Seçili Bölme: ${selNode.widthMm}×${selNode.heightMm} mm", fontWeight = FontWeight.Bold)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Text("Seçili: ${sel.widthMm}×${sel.heightMm} mm", fontWeight = FontWeight.Bold)
+                                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                         OutlinedButton(onClick = {
-                                            editingNode = selNode
-                                            editWText = selNode.widthMm.toString()
-                                            editHText = selNode.heightMm.toString()
+                                            editingNode = sel
+                                            nodeWText = sel.widthMm.toString()
+                                            nodeHText = sel.heightMm.toString()
                                         }) {
                                             Icon(Icons.Default.Edit, null, modifier = Modifier.size(16.dp))
                                             Spacer(Modifier.width(4.dp))
-                                            Text("Ölçü Değiştir")
+                                            Text("Ölçü")
                                         }
-                                        val c = selNode.content
+                                        val c = sel.content
                                         if (c != null && c.type == CellContent.DOOR) {
                                             if (c.hasThreshold) {
                                                 Button(
-                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828)),
-                                                    onClick = {
-                                                        updateCurrentPoz({ poz ->
-                                                            poz.copy(root = setThreshold(poz.root, selNode.id, false))
-                                                        })
-                                                    }
-                                                ) {
-                                                    Text("Eşik Sil (${selNode.widthMm} mm)")
-                                                }
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C)),
+                                                    onClick = { mutatePoz({ it.copy(root = setThreshold(it.root, sel.id, false)) }) }
+                                                ) { Text("Eşik Sil (${sel.widthMm} mm)") }
                                             } else {
-                                                OutlinedButton(onClick = {
-                                                    updateCurrentPoz({ poz ->
-                                                        poz.copy(root = setThreshold(poz.root, selNode.id, true))
-                                                    })
-                                                }) {
-                                                    Text("Eşik Geri Getir")
+                                                OutlinedButton(onClick = { mutatePoz({ it.copy(root = setThreshold(it.root, sel.id, true)) }) }) {
+                                                    Text("Eşik Geri Al")
                                                 }
                                             }
                                         }
-                                        if (selNode.id != "root") {
+                                        if (sel.id != "root") {
                                             TextButton(onClick = {
-                                                updateCurrentPoz({ poz -> poz.copy(root = removeNode(poz.root, selNode.id)) })
+                                                mutatePoz({ it.copy(root = removeNode(it.root, sel.id)) })
                                                 selectedId = null
-                                            }) {
-                                                Text("Sil", color = Color(0xFFC62828))
-                                            }
+                                            }) { Text("Sil", color = Color(0xFFB91C1C)) }
                                         }
                                     }
                                 }
@@ -635,42 +547,32 @@ private fun WorkspaceScreen(
                         }
                     }
                 } else {
-                    // Malzeme listesi + Kesim optimizasyonu
                     item {
-                        Card(shape = RoundedCornerShape(12.dp)) {
+                        Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp, color = Color.White) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                                Text("Malzeme Listesi (${project.customerName})", fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                                Text("Kasa (eşik düşülmüş): ${"%.2f".format(report.kasaMeters)} m")
-                                Text("Düşülen Toplam Eşik: ${"%.2f".format(report.esikDusulenMeters)} m (${report.esikSilinenAdet} kapı)")
+                                Text("Malzeme Özeti (${project.customerName})", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                                Text("Kasa: ${"%.2f".format(report.kasaMeters)} m")
                                 Text("Kayıt: ${"%.2f".format(report.kayitMeters)} m")
                                 Text("Kapı / Kanat: ${"%.2f".format(report.kanatMeters)} m")
+                                Text("Düşülen Eşik: ${"%.2f".format(report.esikDusulenMeters)} m (${report.esikSilinenAdet} kapı)")
                             }
                         }
                     }
-                    item {
-                        OptimizationSection(title = "Kasa Boy Optimizasyonu (6000 mm)", bars = report.kasaBars)
-                    }
-                    item {
-                        OptimizationSection(title = "Kayıt Boy Optimizasyonu (6000 mm)", bars = report.kayitBars)
-                    }
-                    item {
-                        OptimizationSection(title = "Kanat Boy Optimizasyonu (6000 mm)", bars = report.kanatBars)
-                    }
+                    item { BarPlanCard("Kasa Optimizasyonu (6000 mm)", report.kasaBars) }
+                    item { BarPlanCard("Kayıt Optimizasyonu (6000 mm)", report.kayitBars) }
+                    item { BarPlanCard("Kanat Optimizasyonu (6000 mm)", report.kanatBars) }
                 }
             }
 
-            // Sürükle-bırak hayalet etiketi
             if (activeDragTool != null) {
                 Surface(
-                    modifier = Modifier.offset {
-                        IntOffset((dragPos.x - 50f).roundToInt(), (dragPos.y - 45f).roundToInt())
-                    },
-                    color = Color(0xFF1F4E78),
+                    modifier = Modifier.offset { IntOffset((dragPos.x - 50f).roundToInt(), (dragPos.y - 45f).roundToInt()) },
+                    color = Color(0xFF16324F),
                     shape = RoundedCornerShape(8.dp),
                     shadowElevation = 8.dp
                 ) {
                     Text(
-                        text = if (activeDragTool == DragTool.YATAY_KAYIT) "Yatay Kayıt" else "Dikey Kayıt (${kayitMode.label})",
+                        if (activeDragTool == DragTool.YATAY_KAYIT) "Yatay Kayıt" else "Dikey Kayıt",
                         color = Color.White,
                         modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
                         fontWeight = FontWeight.Bold
@@ -680,43 +582,49 @@ private fun WorkspaceScreen(
         }
     }
 
-    editingNode?.let { node ->
+    editingNode?.let { target ->
         AlertDialog(
             onDismissRequest = { editingNode = null },
-            title = { Text("Ölçü Değiştir") },
+            title = { Text("Bölme Ölçüsü (Kardeş otomatik dengelenir)") },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(value = editWText, onValueChange = { editWText = it }, label = { Text("Genişlik (mm)") }, singleLine = true)
-                    OutlinedTextField(value = editHText, onValueChange = { editHText = it }, label = { Text("Yükseklik (mm)") }, singleLine = true)
+                    OutlinedTextField(
+                        value = nodeWText,
+                        onValueChange = { if (it.all { ch -> ch.isDigit() } && it.length <= 5) nodeWText = it },
+                        label = { Text("Genişlik (mm)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
+                    OutlinedTextField(
+                        value = nodeHText,
+                        onValueChange = { if (it.all { ch -> ch.isDigit() } && it.length <= 5) nodeHText = it },
+                        label = { Text("Yükseklik (mm)") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number)
+                    )
                 }
             },
             confirmButton = {
                 TextButton(onClick = {
-                    val w = editWText.toIntOrNull()?.coerceAtLeast(150) ?: node.widthMm
-                    val h = editHText.toIntOrNull()?.coerceAtLeast(150) ?: node.heightMm
-                    updateCurrentPoz({ poz -> poz.copy(root = updateNodeSize(poz.root, node.id, w, h)) })
+                    val w = nodeWText.toIntOrNull()?.coerceIn(150, 12000) ?: target.widthMm
+                    val h = nodeHText.toIntOrNull()?.coerceIn(150, 8000) ?: target.heightMm
+                    mutatePoz({ it.copy(root = updateNodeSizeBalanced(it.root, target.id, w, h)) })
                     editingNode = null
                 }) { Text("Kaydet") }
             },
-            dismissButton = {
-                TextButton(onClick = { editingNode = null }) { Text("İptal") }
-            }
+            dismissButton = { TextButton(onClick = { editingNode = null }) { Text("İptal") } }
         )
     }
 }
 
 @Composable
-private fun OptimizationSection(title: String, bars: List<StockBarPlan>) {
-    Card(shape = RoundedCornerShape(12.dp)) {
+private fun BarPlanCard(title: String, bars: List<StockBarPlan>) {
+    Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp, color = Color.White) {
         Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("$title • Toplam: ${bars.size} Boy", fontWeight = FontWeight.Bold)
-            if (bars.isEmpty()) {
-                Text("Bu grup için kesim parçası yok.", fontSize = 12.sp, color = Color(0xFF607D8B))
-            } else {
-                bars.forEach { bar ->
-                    val cuts = bar.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }
-                    Text("Boy ${bar.barIndex}: $cuts  |  Fire: ${bar.wasteMm} mm", fontSize = 12.sp)
-                }
+            Text("$title • ${bars.size} Boy", fontWeight = FontWeight.Bold)
+            if (bars.isEmpty()) Text("Kesim parçası yok.", fontSize = 12.sp, color = Color(0xFF64748B))
+            bars.forEach { b ->
+                Text("Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire: ${b.wasteMm} mm", fontSize = 12.sp)
             }
         }
     }
@@ -732,53 +640,49 @@ private fun DragChip(
     onEnd: () -> Unit
 ) {
     var origin by remember { mutableStateOf(Offset.Zero) }
-    var localOffset by remember { mutableStateOf(Offset.Zero) }
+    var local by remember { mutableStateOf(Offset.Zero) }
     Box(
         modifier = modifier
-            .height(42.dp)
+            .height(44.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(color)
             .onGloballyPositioned { origin = it.boundsInRoot().topLeft }
             .pointerInput(text) {
                 detectDragGestures(
-                    onDragStart = { local -> localOffset = local; onStart(origin + local) },
-                    onDrag = { change, delta -> change.consume(); localOffset += delta; onMove(origin + localOffset) },
+                    onDragStart = { local = it; onStart(origin + it) },
+                    onDrag = { ch, d -> ch.consume(); local += d; onMove(origin + local) },
                     onDragEnd = onEnd,
                     onDragCancel = onEnd
                 )
             },
         contentAlignment = Alignment.Center
-    ) {
-        Text(text, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-    }
+    ) { Text(text, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 13.sp) }
 }
 
 @Composable
-private fun Tree3DView(
+private fun ProfileTree3D(
     node: CellNode,
     selectedId: String?,
     dropTargetId: String?,
     onSelect: (CellNode) -> Unit,
-    onEditSize: (CellNode) -> Unit
+    onEdit: (CellNode) -> Unit
 ) {
-    val isSelected = node.id == selectedId
+    val isSel = node.id == selectedId
     val isDrop = node.id == dropTargetId && node.children.isEmpty()
 
     if (node.children.isNotEmpty()) {
         if (node.splitAxis == "H") {
             val totalH = node.children.sumOf { it.heightMm.coerceAtLeast(1) }.toFloat()
             Column(modifier = Modifier.fillMaxSize()) {
-                node.children.forEachIndexed { idx, child ->
-                    val w = (child.heightMm.coerceAtLeast(1) / totalH).coerceAtLeast(0.05f)
-                    Box(modifier = Modifier.weight(w).fillMaxWidth()) {
-                        Tree3DView(child, selectedId, dropTargetId, onSelect, onEditSize)
+                node.children.forEachIndexed { idx, ch ->
+                    Box(modifier = Modifier.weight((ch.heightMm.coerceAtLeast(1) / totalH).coerceAtLeast(0.05f)).fillMaxWidth()) {
+                        ProfileTree3D(ch, selectedId, dropTargetId, onSelect, onEdit)
                     }
                     if (idx < node.children.lastIndex) {
                         Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(8.dp)
-                                .background(Brush.verticalGradient(listOf(Color(0xFF4F6D8A), Color(0xFF1F4E78), Color(0xFF122C45))))
+                            modifier = Modifier.fillMaxWidth().height(9.dp).background(
+                                Brush.verticalGradient(listOf(Color(0xFF94A3B8), Color(0xFF334155), Color(0xFF0F172A)))
+                            )
                         )
                     }
                 }
@@ -786,17 +690,15 @@ private fun Tree3DView(
         } else {
             val totalW = node.children.sumOf { it.widthMm.coerceAtLeast(1) }.toFloat()
             Row(modifier = Modifier.fillMaxSize()) {
-                node.children.forEachIndexed { idx, child ->
-                    val w = (child.widthMm.coerceAtLeast(1) / totalW).coerceAtLeast(0.05f)
-                    Box(modifier = Modifier.weight(w).fillMaxHeight()) {
-                        Tree3DView(child, selectedId, dropTargetId, onSelect, onEditSize)
+                node.children.forEachIndexed { idx, ch ->
+                    Box(modifier = Modifier.weight((ch.widthMm.coerceAtLeast(1) / totalW).coerceAtLeast(0.05f)).fillMaxHeight()) {
+                        ProfileTree3D(ch, selectedId, dropTargetId, onSelect, onEdit)
                     }
                     if (idx < node.children.lastIndex) {
                         Box(
-                            modifier = Modifier
-                                .width(8.dp)
-                                .fillMaxHeight()
-                                .background(Brush.horizontalGradient(listOf(Color(0xFF4F6D8A), Color(0xFF1F4E78), Color(0xFF122C45))))
+                            modifier = Modifier.width(9.dp).fillMaxHeight().background(
+                                Brush.horizontalGradient(listOf(Color(0xFF94A3B8), Color(0xFF334155), Color(0xFF0F172A)))
+                            )
                         )
                     }
                 }
@@ -807,93 +709,169 @@ private fun Tree3DView(
             modifier = Modifier
                 .fillMaxSize()
                 .border(
-                    width = if (isDrop || isSelected) 3.dp else 1.dp,
+                    width = if (isDrop || isSel) 3.dp else 1.dp,
                     color = when {
-                        isDrop -> Color(0xFFFF9800)
-                        isSelected -> Color(0xFF1F4E78)
-                        else -> Color(0xFF78909C)
+                        isDrop -> Color(0xFFF59E0B)
+                        isSel -> Color(0xFF38BDF8)
+                        else -> Color(0xFF64748B)
                     }
                 )
                 .pointerInput(node.id) {
-                    detectTapGestures(
-                        onTap = { onSelect(node) },
-                        onLongPress = { onEditSize(node) }
-                    )
+                    detectTapGestures(onTap = { onSelect(node) }, onLongPress = { onEdit(node) })
                 }
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                drawRealisticGlass(size)
-                node.content?.let { drawLeaf3D(it) }
+                drawAluminumGlass(size)
+                node.content?.let { drawRealisticDoorOrSash(it) }
             }
             Text(
                 "${node.widthMm}×${node.heightMm}",
                 fontSize = 10.sp,
                 fontWeight = FontWeight.SemiBold,
-                color = Color(0xFF102027),
+                color = Color(0xFF0F172A),
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 3.dp)
-                    .background(Color.White.copy(alpha = 0.85f), RoundedCornerShape(4.dp))
-                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                    .padding(top = 4.dp)
+                    .background(Color.White.copy(alpha = 0.9f), RoundedCornerShape(4.dp))
+                    .clickable { onEdit(node) }
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
             )
         }
     }
 }
 
-private fun DrawScope.drawRealisticGlass(size: Size) {
+private fun DrawScope.drawAluminumGlass(size: Size) {
     drawRect(
         brush = Brush.linearGradient(
-            colors = listOf(Color(0x33FFFFFF), Color(0x11B3E5FC), Color(0x28546E7A)),
+            colors = listOf(Color(0xFFCBD5E1), Color(0xFFE8F1F8), Color(0xFF94A3B8)),
             start = Offset.Zero,
             end = Offset(size.width, size.height)
         )
     )
-    drawLine(
-        color = Color.White.copy(alpha = 0.55f),
-        start = Offset(size.width * 0.15f, 0f),
-        end = Offset(size.width * 0.55f, size.height),
-        strokeWidth = 6f
+    val gl = Path().apply {
+        moveTo(size.width * 0.08f, 0f)
+        lineTo(size.width * 0.34f, 0f)
+        lineTo(size.width * 0.14f, size.height)
+        lineTo(0f, size.height)
+        close()
+    }
+    drawPath(gl, color = Color.White.copy(alpha = 0.32f))
+    drawRoundRect(
+        color = Color.White.copy(alpha = 0.45f),
+        topLeft = Offset(3f, 3f),
+        size = Size((size.width - 6f).coerceAtLeast(0f), (size.height - 6f).coerceAtLeast(0f)),
+        cornerRadius = CornerRadius(3f, 3f),
+        style = Stroke(width = 1.5f)
     )
 }
 
-private fun DrawScope.drawLeaf3D(content: SashOrDoor) {
+private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor) {
     val pad = 7.dp.toPx()
     val w = size.width - pad * 2
     val h = size.height - pad * 2
-    if (w <= 0f || h <= 0f) return
+    if (w <= 12f || h <= 12f) return
 
-    val frameColor = if (content.type == CellContent.DOOR) Color(0xFF7B3F1D) else Color(0xFF2E7D32)
-    drawRect(
-        color = frameColor,
-        topLeft = Offset(pad, pad),
-        size = Size(w, h),
-        style = Stroke(width = 4.dp.toPx())
-    )
+    val isDoor = content.type == CellContent.DOOR
+    val outerColor = if (isDoor) Color(0xFF5D2E14) else Color(0xFF1E3A5F)
+    val innerColor = if (isDoor) Color(0xFF8D4E2A) else Color(0xFF3B6691)
 
-    // Ok sola -> sağa açılır (kol sağda); Ok sağa -> sola açılır (kol solda)
+    // Dış kanat profili (3D kalınlık)
+    drawRect(outerColor, Offset(pad, pad), Size(w, h), style = Stroke(width = 7.dp.toPx()))
+    // İç çıta / pah çizgisi
+    drawRect(innerColor, Offset(pad + 3.dp.toPx(), pad + 3.dp.toPx()), Size((w - 6.dp.toPx()).coerceAtLeast(0f), (h - 6.dp.toPx()).coerceAtLeast(0f)), style = Stroke(width = 2.dp.toPx()))
+    drawRect(Color.White.copy(alpha = 0.4f), Offset(pad + 1.5.dp.toPx(), pad + 1.5.dp.toPx()), Size((w - 3.dp.toPx()).coerceAtLeast(0f), (h - 3.dp.toPx()).coerceAtLeast(0f)), style = Stroke(width = 1f))
+
+    // Ok sola bakıyorsa -> sağa açılır (menteşe solda, kol sağda)
     val opensRight = content.arrowDir == ArrowDir.LEFT
-    val hingeX = if (opensRight) pad else pad + w
-    val handleX = if (opensRight) pad + w - 14.dp.toPx() else pad + 14.dp.toPx()
-    val midY = pad + h * 0.55f
+    val hingeEdgeX = if (opensRight) pad else pad + w
+    val handleEdgeX = if (opensRight) pad + w - 13.dp.toPx() else pad + 13.dp.toPx()
+    val midY = pad + h * 0.54f
 
-    val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 9f), 0f)
-    val triangle = Path().apply {
-        moveTo(hingeX, pad)
+    // Açılım üçgeni (kesikli çizgi)
+    val dash = PathEffect.dashPathEffect(floatArrayOf(12f, 8f), 0f)
+    val tri = Path().apply {
+        moveTo(hingeEdgeX, pad)
         lineTo(if (opensRight) pad + w else pad, midY)
-        lineTo(hingeX, pad + h)
+        lineTo(hingeEdgeX, pad + h)
     }
-    drawPath(triangle, color = frameColor.copy(alpha = 0.75f), style = Stroke(width = 2.dp.toPx(), pathEffect = dash))
+    drawPath(tri, color = outerColor.copy(alpha = 0.72f), style = Stroke(width = 1.8.dp.toPx(), pathEffect = dash))
 
-    val startX = if (content.arrowDir == ArrowDir.LEFT) pad + w * 0.75f else pad + w * 0.25f
-    val endX = if (content.arrowDir == ArrowDir.LEFT) pad + w * 0.25f else pad + w * 0.75f
-    val arrowY = pad + h * 0.5f
-    drawLine(frameColor, Offset(startX, arrowY), Offset(endX, arrowY), strokeWidth = 3.5.dp.toPx())
-
-    drawCircle(Color(0xFF111111), radius = 6.5.dp.toPx(), center = Offset(handleX, midY))
-
-    if (content.type == CellContent.DOOR && !content.hasThreshold) {
+    // 3 ADET GERÇEKÇİ MENTEŞE (Üst, Orta, Alt)
+    val hingeRatios = listOf(0.16f, 0.50f, 0.84f)
+    val hingeW = 5.5.dp.toPx()
+    val hingeH = 18.dp.toPx().coerceAtMost(h * 0.14f)
+    hingeRatios.forEach { r ->
+        val cy = pad + h * r
+        val hx = if (opensRight) hingeEdgeX - hingeW * 0.55f else hingeEdgeX - hingeW * 0.45f
+        // Menteşe gövdesi (metal)
+        drawRoundRect(
+            color = Color(0xFF0F172A),
+            topLeft = Offset(hx, cy - hingeH / 2f),
+            size = Size(hingeW, hingeH),
+            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx())
+        )
+        // Menteşe parlama çizgisi (silindir pimi)
         drawLine(
-            color = Color(0xFFD32F2F),
+            color = Color(0xFFCBD5E1),
+            start = Offset(hx + hingeW * 0.5f, cy - hingeH / 2f + 2f),
+            end = Offset(hx + hingeW * 0.5f, cy + hingeH / 2f - 2f),
+            strokeWidth = 1.4.dp.toPx()
+        )
+    }
+
+    // GERÇEKÇİ KAPI / PENCERE KOLU (Rozet + Gövde + Tutma Sapı + Barel)
+    val plateW = 8.dp.toPx()
+    val plateH = if (isDoor) 34.dp.toPx().coerceAtMost(h * 0.28f) else 22.dp.toPx().coerceAtMost(h * 0.2f)
+    val plateTop = midY - plateH / 2f
+    // Rozet / ayna gölgesi
+    drawRoundRect(
+        color = Color.Black.copy(alpha = 0.25f),
+        topLeft = Offset(handleEdgeX - plateW / 2f + 1.5f, plateTop + 1.5f),
+        size = Size(plateW, plateH),
+        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+    )
+    // Rozet / ayna metal
+    drawRoundRect(
+        color = Color(0xFF1E293B),
+        topLeft = Offset(handleEdgeX - plateW / 2f, plateTop),
+        size = Size(plateW, plateH),
+        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+    )
+    // Kol tutma sapı (içeri doğru bakar)
+    val leverDir = if (opensRight) -1f else 1f
+    val leverLen = 16.dp.toPx().coerceAtMost(w * 0.22f)
+    val leverY = if (isDoor) plateTop + plateH * 0.34f else midY
+    drawLine(
+        color = Color(0xFFE2E8F0),
+        start = Offset(handleEdgeX, leverY),
+        end = Offset(handleEdgeX + leverDir * leverLen, leverY),
+        strokeWidth = 4.2.dp.toPx()
+    )
+    drawCircle(
+        color = Color(0xFF0F172A),
+        radius = 2.6.dp.toPx(),
+        center = Offset(handleEdgeX, leverY)
+    )
+    // Kapı ise alt kısımda kilit silindiri (barel)
+    if (isDoor) {
+        val lockY = plateTop + plateH * 0.76f
+        drawCircle(
+            color = Color(0xFF94A3B8),
+            radius = 2.5.dp.toPx(),
+            center = Offset(handleEdgeX, lockY)
+        )
+        drawLine(
+            color = Color(0xFF0F172A),
+            start = Offset(handleEdgeX, lockY - 1.5.dp.toPx()),
+            end = Offset(handleEdgeX, lockY + 2.dp.toPx()),
+            strokeWidth = 1.2.dp.toPx()
+        )
+    }
+
+    // Eşiksiz kapı çizgisi
+    if (isDoor && !content.hasThreshold) {
+        drawLine(
+            color = Color(0xFFDC2626),
             start = Offset(pad, size.height - 2.dp.toPx()),
             end = Offset(pad + w, size.height - 2.dp.toPx()),
             strokeWidth = 5.dp.toPx(),
@@ -903,19 +881,19 @@ private fun DrawScope.drawLeaf3D(content: SashOrDoor) {
 }
 
 private fun splitNode(node: CellNode, targetId: String, axis: String, mode: KayitSplitMode): CellNode {
-    if (node.id == targetId) {
+    if (node.id == targetId && node.children.isEmpty()) {
         val parts = mode.parts
         val children = if (axis == "H") {
-            val baseH = (node.heightMm / parts).coerceAtLeast(150)
-            val rem = node.heightMm - baseH * (parts - 1)
+            val base = (node.heightMm / parts).coerceAtLeast(120)
+            val rem = node.heightMm - base * (parts - 1)
             (0 until parts).map { i ->
-                CellNode("${node.id}_h${System.nanoTime()}_$i", node.widthMm, if (i == parts - 1) rem else baseH)
+                CellNode("${node.id}_h${System.nanoTime()}_$i", node.widthMm, if (i == parts - 1) rem else base)
             }
         } else {
-            val baseW = (node.widthMm / parts).coerceAtLeast(150)
-            val rem = node.widthMm - baseW * (parts - 1)
+            val base = (node.widthMm / parts).coerceAtLeast(120)
+            val rem = node.widthMm - base * (parts - 1)
             (0 until parts).map { i ->
-                CellNode("${node.id}_v${System.nanoTime()}_$i", if (i == parts - 1) rem else baseW, node.heightMm)
+                CellNode("${node.id}_v${System.nanoTime()}_$i", if (i == parts - 1) rem else base, node.heightMm)
             }
         }
         return node.copy(splitAxis = axis, children = children, content = null)
@@ -924,42 +902,65 @@ private fun splitNode(node: CellNode, targetId: String, axis: String, mode: Kayi
     return node.copy(children = node.children.map { splitNode(it, targetId, axis, mode) })
 }
 
-private fun setContentOnLeaf(node: CellNode, targetId: String, content: SashOrDoor): CellNode {
-    if (node.id == targetId && node.children.isEmpty()) return node.copy(content = content)
-    return node.copy(children = node.children.map { setContentOnLeaf(it, targetId, content) })
-}
+private fun setContentOnLeaf(node: CellNode, targetId: String, content: SashOrDoor): CellNode =
+    if (node.id == targetId && node.children.isEmpty()) node.copy(content = content)
+    else node.copy(children = node.children.map { setContentOnLeaf(it, targetId, content) })
 
-private fun setThreshold(node: CellNode, targetId: String, hasThreshold: Boolean): CellNode {
-    if (node.id == targetId && node.content != null) {
-        return node.copy(content = node.content.copy(hasThreshold = hasThreshold))
-    }
-    return node.copy(children = node.children.map { setThreshold(it, targetId, hasThreshold) })
-}
+private fun setThreshold(node: CellNode, targetId: String, hasThreshold: Boolean): CellNode =
+    if (node.id == targetId && node.content != null) node.copy(content = node.content.copy(hasThreshold = hasThreshold))
+    else node.copy(children = node.children.map { setThreshold(it, targetId, hasThreshold) })
 
-private fun updateNodeSize(node: CellNode, targetId: String, newW: Int, newH: Int): CellNode {
+// KRİTİK DÜZELTME: Ölçü değiştirildiğinde komşu kardeş bölme otomatik dengelenir;
+// böylece sonraki yatay/dikey kayıt işlemlerinde dikey ölçü sıfırlanmaz.
+private fun updateNodeSizeBalanced(node: CellNode, targetId: String, newW: Int, newH: Int): CellNode {
     if (node.id == targetId) return node.copy(widthMm = newW, heightMm = newH)
     if (node.children.isEmpty()) return node
-    val updated = node.children.map { updateNodeSize(it, targetId, newW, newH) }
-    val sumW = if (node.splitAxis == "V") updated.sumOf { it.widthMm } else node.widthMm
-    val sumH = if (node.splitAxis == "H") updated.sumOf { it.heightMm } else node.heightMm
-    return node.copy(widthMm = sumW, heightMm = sumH, children = updated)
+
+    val idx = node.children.indexOfFirst { it.id == targetId }
+    if (idx >= 0) {
+        val list = node.children.toMutableList()
+        val target = list[idx]
+        if (node.splitAxis == "V" && list.size >= 2) {
+            val deltaW = newW - target.widthMm
+            val siblingIdx = if (idx < list.lastIndex) idx + 1 else idx - 1
+            val sib = list[siblingIdx]
+            val sibNewW = (sib.widthMm - deltaW).coerceAtLeast(150)
+            val actualTargetW = (node.widthMm - (node.children.sumOf { it.widthMm } - target.widthMm - sib.widthMm) - sibNewW).coerceAtLeast(150)
+            list[idx] = resizeTree(target, actualTargetW, newH)
+            list[siblingIdx] = resizeTree(sib, sibNewW, sib.heightMm)
+            return node.copy(children = list)
+        } else if (node.splitAxis == "H" && list.size >= 2) {
+            val deltaH = newH - target.heightMm
+            val siblingIdx = if (idx < list.lastIndex) idx + 1 else idx - 1
+            val sib = list[siblingIdx]
+            val sibNewH = (sib.heightMm - deltaH).coerceAtLeast(150)
+            val actualTargetH = (node.heightMm - (node.children.sumOf { it.heightMm } - target.heightMm - sib.heightMm) - sibNewH).coerceAtLeast(150)
+            list[idx] = resizeTree(target, target.widthMm, actualTargetH)
+            list[siblingIdx] = resizeTree(sib, sib.widthMm, sibNewH)
+            return node.copy(children = list)
+        }
+        list[idx] = resizeTree(target, newW, newH)
+        return node.copy(children = list)
+    }
+
+    return node.copy(children = node.children.map { updateNodeSizeBalanced(it, targetId, newW, newH) })
 }
 
 private fun resizeTree(node: CellNode, newW: Int, newH: Int): CellNode {
     if (node.children.isEmpty()) return node.copy(widthMm = newW, heightMm = newH)
     val scaled = if (node.splitAxis == "H") {
-        val oldSum = node.children.sumOf { it.heightMm }.coerceAtLeast(1)
+        val old = node.children.sumOf { it.heightMm }.coerceAtLeast(1)
         node.children.mapIndexed { i, ch ->
-            val chH = if (i == node.children.lastIndex) (newH - node.children.dropLast(1).sumOf { (it.heightMm * newH) / oldSum }).coerceAtLeast(150)
-            else ((ch.heightMm * newH) / oldSum).coerceAtLeast(150)
-            resizeTree(ch, newW, chH)
+            val h = if (i == node.children.lastIndex) (newH - node.children.dropLast(1).sumOf { (it.heightMm * newH) / old }).coerceAtLeast(120)
+            else ((ch.heightMm * newH) / old).coerceAtLeast(120)
+            resizeTree(ch, newW, h)
         }
     } else {
-        val oldSum = node.children.sumOf { it.widthMm }.coerceAtLeast(1)
+        val old = node.children.sumOf { it.widthMm }.coerceAtLeast(1)
         node.children.mapIndexed { i, ch ->
-            val chW = if (i == node.children.lastIndex) (newW - node.children.dropLast(1).sumOf { (it.widthMm * newW) / oldSum }).coerceAtLeast(150)
-            else ((ch.widthMm * newW) / oldSum).coerceAtLeast(150)
-            resizeTree(ch, chW, newH)
+            val w = if (i == node.children.lastIndex) (newW - node.children.dropLast(1).sumOf { (it.widthMm * newW) / old }).coerceAtLeast(120)
+            else ((ch.widthMm * newW) / old).coerceAtLeast(120)
+            resizeTree(ch, w, newH)
         }
     }
     return node.copy(widthMm = newW, heightMm = newH, children = scaled)
@@ -974,227 +975,162 @@ private fun removeNode(node: CellNode, targetId: String): CellNode {
     return node.copy(children = filtered.map { removeNode(it, targetId) })
 }
 
-private fun findNode(node: CellNode, targetId: String): CellNode? {
-    if (node.id == targetId) return node
-    for (c in node.children) findNode(c, targetId)?.let { return it }
+private fun findNode(node: CellNode, id: String): CellNode? {
+    if (node.id == id) return node
+    for (c in node.children) findNode(c, id)?.let { return it }
     return null
 }
 
-private fun findFirstLeafId(node: CellNode): String? {
-    if (node.children.isEmpty()) return node.id
-    return node.children.firstNotNullOfOrNull { findFirstLeafId(it) }
-}
+private fun findFirstLeafId(node: CellNode): String? =
+    if (node.children.isEmpty()) node.id else node.children.firstNotNullOfOrNull { findFirstLeafId(it) }
 
 private fun findLeafAtPoint(node: CellNode, bounds: Rect, point: Offset): String? {
     if (!bounds.contains(point)) return null
     val rx = ((point.x - bounds.left) / bounds.width.coerceAtLeast(1f)).coerceIn(0f, 0.999f)
     val ry = ((point.y - bounds.top) / bounds.height.coerceAtLeast(1f)).coerceIn(0f, 0.999f)
-
     fun walk(cur: CellNode, x0: Float, x1: Float, y0: Float, y1: Float): String? {
         if (cur.children.isEmpty()) return cur.id
-        if (cur.splitAxis == "H") {
-            val totalH = cur.children.sumOf { it.heightMm }.toFloat().coerceAtLeast(1f)
-            var cursor = y0
+        return if (cur.splitAxis == "H") {
+            val total = cur.children.sumOf { it.heightMm }.toFloat().coerceAtLeast(1f)
+            var y = y0
             for (ch in cur.children) {
-                val next = cursor + (y1 - y0) * (ch.heightMm / totalH)
-                if (ry in cursor..next) return walk(ch, x0, x1, cursor, next)
-                cursor = next
+                val next = y + (y1 - y0) * (ch.heightMm / total)
+                if (ry in y..next) return walk(ch, x0, x1, y, next)
+                y = next
             }
-            return cur.children.last().id
+            cur.children.last().id
         } else {
-            val totalW = cur.children.sumOf { it.widthMm }.toFloat().coerceAtLeast(1f)
-            var cursor = x0
+            val total = cur.children.sumOf { it.widthMm }.toFloat().coerceAtLeast(1f)
+            var x = x0
             for (ch in cur.children) {
-                val next = cursor + (x1 - x0) * (ch.widthMm / totalW)
-                if (rx in cursor..next) return walk(ch, cursor, next, y0, y1)
-                cursor = next
+                val next = x + (x1 - x0) * (ch.widthMm / total)
+                if (rx in x..next) return walk(ch, x, next, y0, y1)
+                x = next
             }
-            return cur.children.last().id
+            cur.children.last().id
         }
     }
     return walk(node, 0f, 1f, 0f, 1f)
 }
 
-private fun computeProjectReport(pozlar: List<PozItem>, stockBarLengthMm: Int): ProjectReport {
-    val kasaCuts = mutableListOf<CutPiece>()
-    val kayitCuts = mutableListOf<CutPiece>()
-    val kanatCuts = mutableListOf<CutPiece>()
+private fun computeReport(pozlar: List<PozItem>, stockMm: Int): ProjectReport {
+    val kasa = mutableListOf<CutPiece>()
+    val kayit = mutableListOf<CutPiece>()
+    val kanat = mutableListOf<CutPiece>()
     var esikDusulenMm = 0
     var esikSilinenAdet = 0
 
     pozlar.forEach { poz ->
-        var pozEsikDusulenMm = 0
+        var pozEsikMm = 0
         fun walk(n: CellNode) {
             if (n.children.isNotEmpty()) {
-                val count = n.children.size - 1
-                repeat(count) {
+                repeat(n.children.size - 1) {
                     val len = if (n.splitAxis == "H") n.widthMm else n.heightMm
-                    kayitCuts += CutPiece("${poz.title}-Kayıt", len)
+                    kayit += CutPiece("${poz.title}-Kayıt", len)
                 }
                 n.children.forEach { walk(it) }
             } else {
                 val c = n.content
                 if (c != null) {
-                    kanatCuts += CutPiece("${poz.title}-KanatY", n.heightMm)
-                    kanatCuts += CutPiece("${poz.title}-KanatY", n.heightMm)
-                    kanatCuts += CutPiece("${poz.title}-KanatG", n.widthMm)
-                    kanatCuts += CutPiece("${poz.title}-KanatG", n.widthMm)
+                    kanat += CutPiece("${poz.title}-KanatY", n.heightMm)
+                    kanat += CutPiece("${poz.title}-KanatY", n.heightMm)
+                    kanat += CutPiece("${poz.title}-KanatG", n.widthMm)
+                    kanat += CutPiece("${poz.title}-KanatG", n.widthMm)
                     if (c.type == CellContent.DOOR && !c.hasThreshold) {
-                        pozEsikDusulenMm += n.widthMm
+                        pozEsikMm += n.widthMm
                         esikSilinenAdet += 1
                     }
                 }
             }
         }
         walk(poz.root)
-
-        val rawKasaMm = poz.widthMm * 2 + poz.heightMm * 2
-        val netKasaMm = (rawKasaMm - pozEsikDusulenMm).coerceAtLeast(0)
-        esikDusulenMm += pozEsikDusulenMm
-
-        kasaCuts += CutPiece("${poz.title}-KasaY", poz.heightMm)
-        kasaCuts += CutPiece("${poz.title}-KasaY", poz.heightMm)
-        kasaCuts += CutPiece("${poz.title}-KasaG", poz.widthMm)
-        if (netKasaMm > poz.heightMm * 2 + poz.widthMm) {
-            val altGenislik = (netKasaMm - (poz.heightMm * 2 + poz.widthMm)).coerceAtLeast(0)
-            if (altGenislik > 0) kasaCuts += CutPiece("${poz.title}-Eşik", altGenislik)
-        }
+        esikDusulenMm += pozEsikMm
+        kasa += CutPiece("${poz.title}-KasaY", poz.heightMm)
+        kasa += CutPiece("${poz.title}-KasaY", poz.heightMm)
+        kasa += CutPiece("${poz.title}-KasaG", poz.widthMm)
+        val altEshik = (poz.widthMm - pozEsikMm).coerceAtLeast(0)
+        if (altEshik > 0) kasa += CutPiece("${poz.title}-Eşik", altEshik)
     }
 
     return ProjectReport(
-        kasaMeters = kasaCuts.sumOf { it.lengthMm } / 1000.0,
-        kayitMeters = kayitCuts.sumOf { it.lengthMm } / 1000.0,
-        kanatMeters = kanatCuts.sumOf { it.lengthMm } / 1000.0,
+        kasaMeters = kasa.sumOf { it.lengthMm } / 1000.0,
+        kayitMeters = kayit.sumOf { it.lengthMm } / 1000.0,
+        kanatMeters = kanat.sumOf { it.lengthMm } / 1000.0,
         esikDusulenMeters = esikDusulenMm / 1000.0,
         esikSilinenAdet = esikSilinenAdet,
-        stockBarLengthMm = stockBarLengthMm,
-        kasaBars = optimizeStockBars(kasaCuts, stockBarLengthMm),
-        kayitBars = optimizeStockBars(kayitCuts, stockBarLengthMm),
-        kanatBars = optimizeStockBars(kanatCuts, stockBarLengthMm)
+        kasaBars = packBars(kasa, stockMm),
+        kayitBars = packBars(kayit, stockMm),
+        kanatBars = packBars(kanat, stockMm)
     )
 }
 
-private fun optimizeStockBars(pieces: List<CutPiece>, stockMm: Int): List<StockBarPlan> {
+private fun packBars(pieces: List<CutPiece>, stockMm: Int): List<StockBarPlan> {
     val sorted = pieces.filter { it.lengthMm > 0 }.sortedByDescending { it.lengthMm }
     val bins = mutableListOf<MutableList<CutPiece>>()
     val loads = mutableListOf<Int>()
-
     for (p in sorted) {
         val len = p.lengthMm.coerceAtMost(stockMm)
         var placed = false
         for (i in bins.indices) {
             if (loads[i] + len <= stockMm) {
-                bins[i].add(p)
-                loads[i] += len
-                placed = true
-                break
+                bins[i].add(p); loads[i] += len; placed = true; break
             }
         }
-        if (!placed) {
-            bins.add(mutableListOf(p))
-            loads.add(len)
-        }
+        if (!placed) { bins.add(mutableListOf(p)); loads.add(len) }
     }
-    return bins.mapIndexed { i, list ->
-        StockBarPlan(i + 1, stockMm, list, (stockMm - loads[i]).coerceAtLeast(0))
-    }
+    return bins.mapIndexed { i, l -> StockBarPlan(i + 1, stockMm, l, (stockMm - loads[i]).coerceAtLeast(0)) }
 }
 
-private const val PREFS_NAME = "aydeniz_projects_prefs"
-private const val KEY_PROJECTS = "projects_json"
+private const val PREFS = "aydeniz_projects_prefs"
+private const val KEY_JSON = "projects_json"
 
 private fun saveProjects(context: Context, projects: List<SavedProject>) {
     val arr = JSONArray()
     projects.forEach { proj ->
-        val obj = JSONObject()
-        obj.put("id", proj.id)
-        obj.put("customerName", proj.customerName)
-        obj.put("updatedAt", proj.updatedAt)
-        val pArr = JSONArray()
-        proj.pozlar.forEach { p ->
-            val pObj = JSONObject()
-            pObj.put("id", p.id)
-            pObj.put("title", p.title)
-            pObj.put("widthMm", p.widthMm)
-            pObj.put("heightMm", p.heightMm)
-            pObj.put("profileSeries", p.profileSeries)
-            pObj.put("root", nodeToJson(p.root))
-            pArr.put(pObj)
+        val o = JSONObject().apply {
+            put("id", proj.id); put("customerName", proj.customerName); put("updatedAt", proj.updatedAt)
+            put("pozlar", JSONArray().apply {
+                proj.pozlar.forEach { p ->
+                    put(JSONObject().apply {
+                        put("id", p.id); put("title", p.title); put("widthMm", p.widthMm)
+                        put("heightMm", p.heightMm); put("profileSeries", p.profileSeries); put("root", nodeToJson(p.root))
+                    })
+                }
+            })
         }
-        obj.put("pozlar", pArr)
-        arr.put(obj)
+        arr.put(o)
     }
-    context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        .edit()
-        .putString(KEY_PROJECTS, arr.toString())
-        .apply()
+    context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_JSON, arr.toString()).apply()
 }
 
 private fun loadProjects(context: Context): List<SavedProject> {
-    val raw = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        .getString(KEY_PROJECTS, null) ?: return emptyList()
+    val raw = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_JSON, null) ?: return emptyList()
     return try {
         val arr = JSONArray(raw)
         (0 until arr.length()).map { i ->
-            val obj = arr.getJSONObject(i)
-            val pArr = obj.getJSONArray("pozlar")
-            val pozlar = (0 until pArr.length()).map { j ->
-                val pObj = pArr.getJSONObject(j)
-                PozItem(
-                    id = pObj.getString("id"),
-                    title = pObj.getString("title"),
-                    widthMm = pObj.getInt("widthMm"),
-                    heightMm = pObj.getInt("heightMm"),
-                    profileSeries = pObj.optString("profileSeries", "Aldoks"),
-                    root = jsonToNode(pObj.getJSONObject("root"))
-                )
-            }
+            val o = arr.getJSONObject(i)
+            val pArr = o.getJSONArray("pozlar")
             SavedProject(
-                id = obj.getString("id"),
-                customerName = obj.getString("customerName"),
-                updatedAt = obj.optLong("updatedAt", 0L),
-                pozlar = pozlar
+                id = o.getString("id"),
+                customerName = o.getString("customerName"),
+                updatedAt = o.optLong("updatedAt", 0L),
+                pozlar = (0 until pArr.length()).map { j ->
+                    val p = pArr.getJSONObject(j)
+                    PozItem(p.getString("id"), p.getString("title"), p.getInt("widthMm"), p.getInt("heightMm"), p.optString("profileSeries", "Aldoks"), jsonToNode(p.getJSONObject("root")))
+                }
             )
         }
-    } catch (_: Exception) {
-        emptyList()
-    }
+    } catch (_: Exception) { emptyList() }
 }
 
 private fun nodeToJson(node: CellNode): JSONObject = JSONObject().apply {
-    put("id", node.id)
-    put("widthMm", node.widthMm)
-    put("heightMm", node.heightMm)
-    put("splitAxis", node.splitAxis)
-    node.content?.let { c ->
-        put("content", JSONObject().apply {
-            put("type", c.type.name)
-            put("arrowDir", c.arrowDir.name)
-            put("hasThreshold", c.hasThreshold)
-        })
-    }
-    val chArr = JSONArray()
-    node.children.forEach { chArr.put(nodeToJson(it)) }
-    put("children", chArr)
+    put("id", node.id); put("widthMm", node.widthMm); put("heightMm", node.heightMm); put("splitAxis", node.splitAxis)
+    node.content?.let { c -> put("content", JSONObject().apply { put("type", c.type.name); put("arrowDir", c.arrowDir.name); put("hasThreshold", c.hasThreshold) }) }
+    put("children", JSONArray().apply { node.children.forEach { put(nodeToJson(it)) } })
 }
 
 private fun jsonToNode(obj: JSONObject): CellNode {
-    val contentObj = obj.optJSONObject("content")
-    val content = contentObj?.let {
-        SashOrDoor(
-            type = CellContent.valueOf(it.optString("type", "DOOR")),
-            arrowDir = ArrowDir.valueOf(it.optString("arrowDir", "LEFT")),
-            hasThreshold = it.optBoolean("hasThreshold", true)
-        )
-    }
-    val chArr = obj.optJSONArray("children") ?: JSONArray()
-    val children = (0 until chArr.length()).map { jsonToNode(chArr.getJSONObject(it)) }
-    return CellNode(
-        id = obj.getString("id"),
-        widthMm = obj.getInt("widthMm"),
-        heightMm = obj.getInt("heightMm"),
-        splitAxis = obj.optString("splitAxis", "NONE"),
-        children = children,
-        content = content
-    )
+    val c = obj.optJSONObject("content")?.let { SashOrDoor(CellContent.valueOf(it.optString("type", "DOOR")), ArrowDir.valueOf(it.optString("arrowDir", "LEFT")), it.optBoolean("hasThreshold", true)) }
+    val ch = obj.optJSONArray("children") ?: JSONArray()
+    return CellNode(obj.getString("id"), obj.getInt("widthMm"), obj.getInt("heightMm"), obj.optString("splitAxis", "NONE"), (0 until ch.length()).map { jsonToNode(ch.getJSONObject(it)) }, c)
 }
