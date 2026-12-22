@@ -7,7 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
+import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.Path as AndroidPath
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
@@ -17,6 +19,7 @@ import android.os.Environment
 import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -594,6 +597,7 @@ private fun EditorScreen(
                                         type = CellContent.DOOR,
                                         arrowDir = ArrowDir.LEFT,
                                         label = "Kapı",
+                                        profileColor = currentPoz.profileColor,
                                         modifier = Modifier.weight(1f),
                                         onClick = { applyContent(CellContent.DOOR, ArrowDir.LEFT) }
                                     )
@@ -601,6 +605,7 @@ private fun EditorScreen(
                                         type = CellContent.DOOR,
                                         arrowDir = ArrowDir.RIGHT,
                                         label = "Kapı",
+                                        profileColor = currentPoz.profileColor,
                                         modifier = Modifier.weight(1f),
                                         onClick = { applyContent(CellContent.DOOR, ArrowDir.RIGHT) }
                                     )
@@ -608,6 +613,7 @@ private fun EditorScreen(
                                         type = CellContent.SASH,
                                         arrowDir = ArrowDir.LEFT,
                                         label = "Kanat",
+                                        profileColor = currentPoz.profileColor,
                                         modifier = Modifier.weight(1f),
                                         onClick = { applyContent(CellContent.SASH, ArrowDir.LEFT) }
                                     )
@@ -615,6 +621,7 @@ private fun EditorScreen(
                                         type = CellContent.SASH,
                                         arrowDir = ArrowDir.RIGHT,
                                         label = "Kanat",
+                                        profileColor = currentPoz.profileColor,
                                         modifier = Modifier.weight(1f),
                                         onClick = { applyContent(CellContent.SASH, ArrowDir.RIGHT) }
                                     )
@@ -830,16 +837,14 @@ private fun OpeningIconButton(
     type: CellContent,
     arrowDir: ArrowDir,
     label: String,
+    profileColor: ProfileColor,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(10.dp),
-        color = if (type == CellContent.DOOR) Color(0xFFF3ECE7) else Color(0xFFEFF6FF),
-        border = androidx.compose.foundation.BorderStroke(
-            1.dp,
-            if (type == CellContent.DOOR) Color(0xFF8D4E2A).copy(alpha = 0.45f) else Color(0xFF334155).copy(alpha = 0.35f)
-        ),
+        color = Color(0xFFF1F5F9),
+        border = BorderStroke(1.dp, profileColor.dark().copy(alpha = 0.35f)),
         modifier = modifier
             .height(50.dp)
             .clickable(onClick = onClick)
@@ -850,7 +855,7 @@ private fun OpeningIconButton(
             verticalArrangement = Arrangement.Center
         ) {
             Canvas(modifier = Modifier.size(28.dp, 26.dp)) {
-                val stroke = if (type == CellContent.DOOR) Color(0xFF5D2E14) else Color(0xFF334155)
+                val stroke = profileColor.dark()
                 drawRect(stroke, Offset(2f, 2f), Size(size.width - 4f, size.height - 4f), style = Stroke(2.2f))
                 val hingeLeft = arrowDir == ArrowDir.LEFT
                 val hx = if (hingeLeft) 2f else size.width - 2f
@@ -951,24 +956,61 @@ private fun drawPozDiagramOnCanvas(canvas: AndroidCanvas, poz: PozItem, rect: Re
         } else {
             canvas.drawRect(r, glassPaint)
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.parseColor("#64748B")
+                color = poz.profileColor.midHex.toInt()
                 style = Paint.Style.STROKE
                 strokeWidth = 1.8f
             }
             canvas.drawRect(r, borderPaint)
             node.content?.let { c ->
                 val leafStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = if (c.type == CellContent.DOOR) android.graphics.Color.parseColor("#5D2E14") else poz.profileColor.darkHex.toInt()
+                    color = poz.profileColor.darkHex.toInt()
                     style = Paint.Style.STROKE
-                    strokeWidth = 5f
+                    strokeWidth = if (c.type == CellContent.DOOR) 6f else 4f
                 }
-                canvas.drawRect(r.left + 6f, r.top + 6f, r.right - 6f, r.bottom - 6f, leafStroke)
+                val pad = 6f
+                val lr = RectF(r.left + pad, r.top + pad, r.right - pad, r.bottom - pad)
+                if (lr.width() > 8f && lr.height() > 8f) {
+                    canvas.drawRect(lr, leafStroke)
+
+                    // Menteşe ve açılış oku (kasa ile aynı renk)
+                    val opensRight = c.arrowDir == ArrowDir.LEFT
+                    val hingeX = if (opensRight) lr.left else lr.right
+                    val tipX = if (opensRight) lr.right else lr.left
+                    val midY = lr.centerY()
+
+                    val dashPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = poz.profileColor.darkHex.toInt()
+                        style = Paint.Style.STROKE
+                        strokeWidth = 2.2f
+                        pathEffect = DashPathEffect(floatArrayOf(10f, 7f), 0f)
+                    }
+                    val tri = AndroidPath().apply {
+                        moveTo(hingeX, lr.top)
+                        lineTo(tipX, midY)
+                        lineTo(hingeX, lr.bottom)
+                    }
+                    canvas.drawPath(tri, dashPaint)
+
+                    val arrowLen = (lr.width() * 0.28f).coerceIn(14f, 44f)
+                    val ax0 = if (opensRight) lr.centerX() - arrowLen / 2f else lr.centerX() + arrowLen / 2f
+                    val ax1 = if (opensRight) lr.centerX() + arrowLen / 2f else lr.centerX() - arrowLen / 2f
+                    val arrowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                        color = poz.profileColor.darkHex.toInt()
+                        style = Paint.Style.STROKE
+                        strokeWidth = 2.6f
+                    }
+                    canvas.drawLine(ax0, midY, ax1, midY, arrowPaint)
+                    val head = 7f
+                    val headDir = if (opensRight) -1f else 1f
+                    canvas.drawLine(ax1, midY, ax1 + headDir * head, midY - head, arrowPaint)
+                    canvas.drawLine(ax1, midY, ax1 + headDir * head, midY + head, arrowPaint)
+                }
             }
             val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = android.graphics.Color.parseColor("#0F172A")
                 textSize = 13f
             }
-            canvas.drawText("${node.widthMm}×${node.heightMm}", r.left + 10f, r.centerY(), tagPaint)
+            canvas.drawText("${node.widthMm}×${node.heightMm}", r.left + 10f, r.top + 22f, tagPaint)
         }
     }
     drawNode(poz.root, inner)
@@ -1342,10 +1384,10 @@ private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor, profileColor:
     if (w <= 12f || h <= 12f) return
 
     val isDoor = content.type == CellContent.DOOR
-    val outerColor = if (isDoor) Color(0xFF5D2E14) else profileColor.dark()
-    val innerColor = if (isDoor) Color(0xFF8D4E2A) else profileColor.mid()
+    val outerColor = profileColor.dark()
+    val innerColor = profileColor.mid()
 
-    drawRect(outerColor, Offset(pad, pad), Size(w, h), style = Stroke(width = 7.dp.toPx()))
+    drawRect(outerColor, Offset(pad, pad), Size(w, h), style = Stroke(width = if (isDoor) 7.dp.toPx() else 5.dp.toPx()))
     drawRect(
         innerColor,
         Offset(pad + 3.dp.toPx(), pad + 3.dp.toPx()),
@@ -1364,32 +1406,41 @@ private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor, profileColor:
         lineTo(if (opensRight) pad + w else pad, midY)
         lineTo(hingeEdgeX, pad + h)
     }
-    drawPath(tri, color = outerColor.copy(alpha = 0.72f), style = Stroke(width = 1.8.dp.toPx(), pathEffect = dash))
+    drawPath(tri, color = outerColor.copy(alpha = 0.85f), style = Stroke(width = 2.dp.toPx(), pathEffect = dash))
+
+    val arrowLen = (w * 0.28f).coerceIn(14.dp.toPx(), 42.dp.toPx())
+    val ax0 = if (opensRight) pad + w / 2f - arrowLen / 2f else pad + w / 2f + arrowLen / 2f
+    val ax1 = if (opensRight) pad + w / 2f + arrowLen / 2f else pad + w / 2f - arrowLen / 2f
+    val head = 7.dp.toPx()
+    val headDir = if (opensRight) -1f else 1f
+    drawLine(outerColor, Offset(ax0, midY), Offset(ax1, midY), strokeWidth = 2.6.dp.toPx())
+    drawLine(outerColor, Offset(ax1, midY), Offset(ax1 + headDir * head, midY - head), strokeWidth = 2.6.dp.toPx())
+    drawLine(outerColor, Offset(ax1, midY), Offset(ax1 + headDir * head, midY + head), strokeWidth = 2.6.dp.toPx())
 
     val hingeW = 5.5.dp.toPx()
     val hingeH = 18.dp.toPx().coerceAtMost(h * 0.14f)
     listOf(0.16f, 0.50f, 0.84f).forEach { r ->
         val cy = pad + h * r
         val hx = if (opensRight) hingeEdgeX - hingeW * 0.55f else hingeEdgeX - hingeW * 0.45f
-        drawRoundRect(Color(0xFF0F172A), Offset(hx, cy - hingeH / 2f), Size(hingeW, hingeH), CornerRadius(2.dp.toPx(), 2.dp.toPx()))
-        drawLine(Color(0xFFCBD5E1), Offset(hx + hingeW * 0.5f, cy - hingeH / 2f + 2f), Offset(hx + hingeW * 0.5f, cy + hingeH / 2f - 2f), strokeWidth = 1.4.dp.toPx())
+        drawRoundRect(outerColor, Offset(hx, cy - hingeH / 2f), Size(hingeW, hingeH), CornerRadius(2.dp.toPx(), 2.dp.toPx()))
+        drawLine(profileColor.light(), Offset(hx + hingeW * 0.5f, cy - hingeH / 2f + 2f), Offset(hx + hingeW * 0.5f, cy + hingeH / 2f - 2f), strokeWidth = 1.4.dp.toPx())
     }
 
     val plateW = 8.dp.toPx()
     val plateH = if (isDoor) 34.dp.toPx().coerceAtMost(h * 0.28f) else 22.dp.toPx().coerceAtMost(h * 0.2f)
     val plateTop = midY - plateH / 2f
-    drawRoundRect(Color.Black.copy(alpha = 0.25f), Offset(handleEdgeX - plateW / 2f + 1.5f, plateTop + 1.5f), Size(plateW, plateH), CornerRadius(3.dp.toPx(), 3.dp.toPx()))
-    drawRoundRect(Color(0xFF1E293B), Offset(handleEdgeX - plateW / 2f, plateTop), Size(plateW, plateH), CornerRadius(3.dp.toPx(), 3.dp.toPx()))
+    drawRoundRect(Color.Black.copy(alpha = 0.22f), Offset(handleEdgeX - plateW / 2f + 1.5f, plateTop + 1.5f), Size(plateW, plateH), CornerRadius(3.dp.toPx(), 3.dp.toPx()))
+    drawRoundRect(outerColor, Offset(handleEdgeX - plateW / 2f, plateTop), Size(plateW, plateH), CornerRadius(3.dp.toPx(), 3.dp.toPx()))
 
     val leverDir = if (opensRight) -1f else 1f
     val leverLen = 16.dp.toPx().coerceAtMost(w * 0.22f)
     val leverY = if (isDoor) plateTop + plateH * 0.34f else midY
-    drawLine(Color(0xFFE2E8F0), Offset(handleEdgeX, leverY), Offset(handleEdgeX + leverDir * leverLen, leverY), strokeWidth = 4.2.dp.toPx())
-    drawCircle(Color(0xFF0F172A), radius = 2.6.dp.toPx(), center = Offset(handleEdgeX, leverY))
+    drawLine(profileColor.light(), Offset(handleEdgeX, leverY), Offset(handleEdgeX + leverDir * leverLen, leverY), strokeWidth = 4.2.dp.toPx())
+    drawCircle(outerColor, radius = 2.6.dp.toPx(), center = Offset(handleEdgeX, leverY))
     if (isDoor) {
         val lockY = plateTop + plateH * 0.76f
-        drawCircle(Color(0xFF94A3B8), radius = 2.5.dp.toPx(), center = Offset(handleEdgeX, lockY))
-        drawLine(Color(0xFF0F172A), Offset(handleEdgeX, lockY - 1.5.dp.toPx()), Offset(handleEdgeX, lockY + 2.dp.toPx()), strokeWidth = 1.2.dp.toPx())
+        drawCircle(innerColor, radius = 2.5.dp.toPx(), center = Offset(handleEdgeX, lockY))
+        drawLine(outerColor, Offset(handleEdgeX, lockY - 1.5.dp.toPx()), Offset(handleEdgeX, lockY + 2.dp.toPx()), strokeWidth = 1.2.dp.toPx())
     }
 }
 
