@@ -113,6 +113,8 @@ private data class ProjectReport(
     val kanatBars: List<StockBarPlan>
 )
 
+private data class ThresholdGap(val startRatio: Float, val endRatio: Float)
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -325,6 +327,7 @@ private fun EditorScreen(
     }
 
     val report = remember(pozlar) { computeReport(pozlar, 6000) }
+    val thresholdGaps = remember(currentPoz.root) { collectBottomThresholdGaps(currentPoz.root) }
 
     Scaffold(
         topBar = {
@@ -509,19 +512,13 @@ private fun EditorScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             val ratio = (currentPoz.widthMm.toFloat() / currentPoz.heightMm.toFloat()).coerceIn(0.45f, 1.8f)
-                            Box(
+                            OuterFrame3D(
+                                gaps = thresholdGaps,
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(14.dp)
                                     .aspectRatio(ratio)
                                     .shadow(10.dp, RoundedCornerShape(6.dp))
-                                    .background(
-                                        Brush.linearGradient(
-                                            listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0F172A))
-                                        ),
-                                        RoundedCornerShape(6.dp)
-                                    )
-                                    .padding(8.dp)
                                     .onGloballyPositioned { canvasBounds = it.boundsInRoot() }
                             ) {
                                 ProfileTree3D(
@@ -529,7 +526,6 @@ private fun EditorScreen(
                                     series = currentPoz.profileSeries,
                                     selectedId = selectedId,
                                     dropTargetId = dropTargetId,
-                                    isBottomEdge = true,
                                     onSelect = { selectedId = it.id },
                                     onEdit = {
                                         editingNode = it
@@ -688,6 +684,117 @@ private fun EditorScreen(
     }
 }
 
+@Composable
+private fun OuterFrame3D(
+    gaps: List<ThresholdGap>,
+    modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit
+) {
+    Box(modifier = modifier) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val frameT = 9.dp.toPx()
+            val frameBrush = Brush.linearGradient(
+                listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0F172A))
+            )
+            // Üst dış kasa
+            drawRect(frameBrush, Offset.Zero, Size(size.width, frameT))
+            // Sol dış kasa
+            drawRect(frameBrush, Offset.Zero, Size(frameT, size.height))
+            // Sağ dış kasa
+            drawRect(frameBrush, Offset(size.width - frameT, 0f), Size(frameT, size.height))
+
+            // Alt dış kasa: eşiksiz kapı aralıklarında kasa silinir
+            val merged = mergeGaps(gaps)
+            var cursor = 0f
+            val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 7f), 0f)
+            for (gap in merged) {
+                val gStart = (gap.startRatio * size.width).coerceIn(0f, size.width)
+                val gEnd = (gap.endRatio * size.width).coerceIn(gStart, size.width)
+                if (gStart > cursor) {
+                    drawRect(
+                        frameBrush,
+                        Offset(cursor, size.height - frameT),
+                        Size(gStart - cursor, frameT)
+                    )
+                }
+                if (gEnd > gStart) {
+                    drawLine(
+                        color = Color(0xFFDC2626),
+                        start = Offset(gStart, size.height - frameT * 0.5f),
+                        end = Offset(gEnd, size.height - frameT * 0.5f),
+                        strokeWidth = 2.5.dp.toPx(),
+                        pathEffect = dash
+                    )
+                }
+                cursor = gEnd
+            }
+            if (cursor < size.width) {
+                drawRect(
+                    frameBrush,
+                    Offset(cursor, size.height - frameT),
+                    Size(size.width - cursor, frameT)
+                )
+            }
+        }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(9.dp),
+            content = content
+        )
+    }
+}
+
+private fun mergeGaps(gaps: List<ThresholdGap>): List<ThresholdGap> {
+    if (gaps.isEmpty()) return emptyList()
+    val sorted = gaps.sortedBy { it.startRatio }
+    val out = mutableListOf(sorted.first())
+    for (g in sorted.drop(1)) {
+        val last = out.last()
+        if (g.startRatio <= last.endRatio + 0.005f) {
+            out[out.lastIndex] = ThresholdGap(last.startRatio, maxOf(last.endRatio, g.endRatio))
+        } else {
+            out += g
+        }
+    }
+    return out
+}
+
+private fun collectBottomThresholdGaps(
+    node: CellNode,
+    x0: Float = 0f,
+    x1: Float = 1f,
+    isBottomEdge: Boolean = true
+): List<ThresholdGap> {
+    if (node.children.isEmpty()) {
+        val c = node.content
+        return if (isBottomEdge && c != null && c.type == CellContent.DOOR && !c.hasThreshold) {
+            listOf(ThresholdGap(x0, x1))
+        } else {
+            emptyList()
+        }
+    }
+    val out = mutableListOf<ThresholdGap>()
+    if (node.splitAxis == "H") {
+        val totalH = node.children.sumOf { it.heightMm.coerceAtLeast(1) }.toFloat()
+        node.children.forEachIndexed { idx, ch ->
+            val childBottom = isBottomEdge && idx == node.children.lastIndex
+            if (childBottom) {
+                out += collectBottomThresholdGaps(ch, x0, x1, true)
+            }
+        }
+    } else {
+        val totalW = node.children.sumOf { it.widthMm.coerceAtLeast(1) }.toFloat()
+        var cursor = x0
+        node.children.forEach { ch ->
+            val span = (x1 - x0) * (ch.widthMm.coerceAtLeast(1) / totalW)
+            out += collectBottomThresholdGaps(ch, cursor, cursor + span, isBottomEdge)
+            cursor += span
+        }
+    }
+    return out
+}
+
 private fun buildShareText(customer: String, pozlar: List<PozItem>, r: ProjectReport): String = buildString {
     appendLine("AYDENİZ METAL - KESİM LİSTESİ")
     appendLine("Müşteri: $customer | Poz Sayısı: ${pozlar.size}")
@@ -745,7 +852,6 @@ private fun ProfileTree3D(
     series: String,
     selectedId: String?,
     dropTargetId: String?,
-    isBottomEdge: Boolean = true,
     onSelect: (CellNode) -> Unit,
     onEdit: (CellNode) -> Unit
 ) {
@@ -767,9 +873,8 @@ private fun ProfileTree3D(
             val totalH = node.children.sumOf { it.heightMm.coerceAtLeast(1) }.toFloat()
             Column(modifier = Modifier.fillMaxSize()) {
                 node.children.forEachIndexed { idx, ch ->
-                    val childAtBottom = isBottomEdge && idx == node.children.lastIndex
                     Box(modifier = Modifier.weight((ch.heightMm.coerceAtLeast(1) / totalH).coerceAtLeast(0.05f)).fillMaxWidth()) {
-                        ProfileTree3D(ch, series, selectedId, dropTargetId, childAtBottom, onSelect, onEdit)
+                        ProfileTree3D(ch, series, selectedId, dropTargetId, onSelect, onEdit)
                     }
                     if (idx < node.children.lastIndex) {
                         Box(modifier = Modifier.fillMaxWidth().height(9.dp).background(kayitBrushH))
@@ -781,7 +886,7 @@ private fun ProfileTree3D(
             Row(modifier = Modifier.fillMaxSize()) {
                 node.children.forEachIndexed { idx, ch ->
                     Box(modifier = Modifier.weight((ch.widthMm.coerceAtLeast(1) / totalW).coerceAtLeast(0.05f)).fillMaxHeight()) {
-                        ProfileTree3D(ch, series, selectedId, dropTargetId, isBottomEdge, onSelect, onEdit)
+                        ProfileTree3D(ch, series, selectedId, dropTargetId, onSelect, onEdit)
                     }
                     if (idx < node.children.lastIndex) {
                         Box(modifier = Modifier.width(9.dp).fillMaxHeight().background(kayitBrushV))
@@ -790,7 +895,6 @@ private fun ProfileTree3D(
             }
         }
     } else {
-        val cutBottomFrame = isBottomEdge && node.content?.type == CellContent.DOOR && !node.content.hasThreshold
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -808,7 +912,7 @@ private fun ProfileTree3D(
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawAluminumGlass(size)
-                node.content?.let { drawRealisticDoorOrSash(it, cutBottomFrame) }
+                node.content?.let { drawRealisticDoorOrSash(it) }
             }
             Text(
                 "${node.widthMm}×${node.heightMm}",
@@ -851,7 +955,7 @@ private fun DrawScope.drawAluminumGlass(size: Size) {
     )
 }
 
-private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor, cutBottomFrame: Boolean) {
+private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor) {
     val pad = 7.dp.toPx()
     val w = size.width - pad * 2
     val h = size.height - pad * 2
@@ -861,14 +965,8 @@ private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor, cutBottomFram
     val outerColor = if (isDoor) Color(0xFF5D2E14) else Color(0xFF1E3A5F)
     val innerColor = if (isDoor) Color(0xFF8D4E2A) else Color(0xFF3B6691)
 
-    val strokeW = 7.dp.toPx()
-    drawLine(outerColor, Offset(pad, pad), Offset(pad + w, pad), strokeWidth = strokeW)
-    drawLine(outerColor, Offset(pad, pad), Offset(pad, pad + h), strokeWidth = strokeW)
-    drawLine(outerColor, Offset(pad + w, pad), Offset(pad + w, pad + h), strokeWidth = strokeW)
-    if (!(isDoor && (!content.hasThreshold || cutBottomFrame))) {
-        drawLine(outerColor, Offset(pad, pad + h), Offset(pad + w, pad + h), strokeWidth = strokeW)
-    }
-
+    // Kapı/kanat kendi çerçevesi her zaman tam dört kenarlı
+    drawRect(outerColor, Offset(pad, pad), Size(w, h), style = Stroke(width = 7.dp.toPx()))
     drawRect(
         innerColor,
         Offset(pad + 3.dp.toPx(), pad + 3.dp.toPx()),
@@ -913,16 +1011,6 @@ private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor, cutBottomFram
         val lockY = plateTop + plateH * 0.76f
         drawCircle(Color(0xFF94A3B8), radius = 2.5.dp.toPx(), center = Offset(handleEdgeX, lockY))
         drawLine(Color(0xFF0F172A), Offset(handleEdgeX, lockY - 1.5.dp.toPx()), Offset(handleEdgeX, lockY + 2.dp.toPx()), strokeWidth = 1.2.dp.toPx())
-    }
-
-    if (isDoor && cutBottomFrame) {
-        drawLine(
-            color = Color(0xFFDC2626),
-            start = Offset(pad, size.height - 1.dp.toPx()),
-            end = Offset(pad + w, size.height - 1.dp.toPx()),
-            strokeWidth = 3.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
-        )
     }
 }
 
