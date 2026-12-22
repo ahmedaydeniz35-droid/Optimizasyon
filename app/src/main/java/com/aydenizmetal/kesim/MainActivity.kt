@@ -318,8 +318,8 @@ private fun EditorScreen(
     var widthDraft by remember(currentPoz.id, currentPoz.widthMm) { mutableStateOf(currentPoz.widthMm.toString()) }
     var heightDraft by remember(currentPoz.id, currentPoz.heightMm) { mutableStateOf(currentPoz.heightMm.toString()) }
 
-    var undoStack by remember(currentPoz.id) { mutableStateOf(listOf<CellNode>()) }
-    var redoStack by remember(currentPoz.id) { mutableStateOf(listOf<CellNode>()) }
+    var undoStack by remember(currentPoz.id) { mutableStateOf(listOf<PozItem>()) }
+    var redoStack by remember(currentPoz.id) { mutableStateOf(listOf<PozItem>()) }
 
     var selectedId by remember(currentPoz.id) { mutableStateOf<String?>(findFirstLeafId(currentPoz.root)) }
     var activeTab by remember { mutableStateOf(0) }
@@ -335,10 +335,10 @@ private fun EditorScreen(
     var nodeHText by remember { mutableStateOf("") }
 
     fun mutatePoz(transform: (PozItem) -> PozItem, recordUndo: Boolean = true) {
-        val oldRoot = currentPoz.root
+        val prevSnapshot = currentPoz.copy(root = cloneTree(currentPoz.root))
         val next = transform(currentPoz)
-        if (recordUndo && next.root != oldRoot) {
-            undoStack = (undoStack + oldRoot).takeLast(40)
+        if (recordUndo && next != prevSnapshot) {
+            undoStack = (undoStack + prevSnapshot).takeLast(50)
             redoStack = emptyList()
         }
         pozlar = pozlar.mapIndexed { i, item -> if (i == activePozIndex) next else item }
@@ -373,10 +373,10 @@ private fun EditorScreen(
     fun applyKayit(candidateId: String?, tool: DragTool) {
         val targetId = resolveTargetLeafId(candidateId) ?: return
         val axis = if (tool == DragTool.YATAY_KAYIT) "H" else "V"
-        val updatedRoot = addEqualMullion(currentPoz.root, targetId, axis)
+        val updatedRoot = addMullionInSelectedCell(currentPoz.root, targetId, axis)
         mutatePoz({ it.copy(root = updatedRoot) })
-        selectedId = resolveTargetLeafId(targetId)
-        statusNote = if (axis == "H") "Yatay kayıt eklendi (ortalandı)" else "Dikey kayıt eklendi (ortalandı)"
+        selectedId = findFirstLeafId(findNode(updatedRoot, targetId) ?: updatedRoot)
+        statusNote = if (axis == "H") "Seçili göze yatay kayıt eklendi" else "Seçili göze dikey kayıt eklendi"
     }
 
     fun applyContent(type: CellContent, dir: ArrowDir) {
@@ -423,19 +423,27 @@ private fun EditorScreen(
                     IconButton(onClick = {
                         if (undoStack.isNotEmpty()) {
                             val prev = undoStack.last()
+                            val currentSnapshot = currentPoz.copy(root = cloneTree(currentPoz.root))
                             undoStack = undoStack.dropLast(1)
-                            redoStack = redoStack + currentPoz.root
-                            pozlar = pozlar.mapIndexed { i, p -> if (i == activePozIndex) p.copy(root = prev) else p }
-                            selectedId = resolveTargetLeafId(selectedId)
+                            redoStack = (redoStack + currentSnapshot).takeLast(50)
+                            pozlar = pozlar.mapIndexed { i, p -> if (i == activePozIndex) prev else p }
+                            widthDraft = prev.widthMm.toString()
+                            heightDraft = prev.heightMm.toString()
+                            selectedId = findNode(prev.root, selectedId ?: "")?.id ?: findFirstLeafId(prev.root)
+                            statusNote = "Geri alındı"
                         }
                     }, enabled = undoStack.isNotEmpty()) { Icon(Icons.Default.Undo, null, tint = Color.White) }
                     IconButton(onClick = {
                         if (redoStack.isNotEmpty()) {
                             val next = redoStack.last()
+                            val currentSnapshot = currentPoz.copy(root = cloneTree(currentPoz.root))
                             redoStack = redoStack.dropLast(1)
-                            undoStack = undoStack + currentPoz.root
-                            pozlar = pozlar.mapIndexed { i, p -> if (i == activePozIndex) p.copy(root = next) else p }
-                            selectedId = resolveTargetLeafId(selectedId)
+                            undoStack = (undoStack + currentSnapshot).takeLast(50)
+                            pozlar = pozlar.mapIndexed { i, p -> if (i == activePozIndex) next else p }
+                            widthDraft = next.widthMm.toString()
+                            heightDraft = next.heightMm.toString()
+                            selectedId = findNode(next.root, selectedId ?: "")?.id ?: findFirstLeafId(next.root)
+                            statusNote = "İleri alındı"
                         }
                     }, enabled = redoStack.isNotEmpty()) { Icon(Icons.Default.Redo, null, tint = Color.White) }
                     IconButton(onClick = {
@@ -972,7 +980,6 @@ private fun drawPozDiagramOnCanvas(canvas: AndroidCanvas, poz: PozItem, rect: Re
                 if (lr.width() > 8f && lr.height() > 8f) {
                     canvas.drawRect(lr, leafStroke)
 
-                    // Menteşe ve açılış oku (kasa ile aynı renk)
                     val opensRight = c.arrowDir == ArrowDir.LEFT
                     val hingeX = if (opensRight) lr.left else lr.right
                     val tipX = if (opensRight) lr.right else lr.left
@@ -1444,18 +1451,20 @@ private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor, profileColor:
     }
 }
 
-private fun addEqualMullion(node: CellNode, targetId: String, axis: String): CellNode {
-    if (node.children.isEmpty()) {
-        if (node.id != targetId) return node
-        return redistributeChildren(node, axis, 2)
+private fun cloneTree(node: CellNode): CellNode = node.copy(
+    content = node.content?.copy(),
+    children = node.children.map { cloneTree(it) }
+)
+
+private fun addMullionInSelectedCell(node: CellNode, targetId: String, axis: String): CellNode {
+    if (node.id == targetId && node.children.isEmpty()) {
+        return splitCellEqually(node, axis, 2)
     }
-    if (node.children.any { it.id == targetId && it.children.isEmpty() } && node.splitAxis == axis) {
-        return redistributeChildren(node, axis, node.children.size + 1)
-    }
-    return node.copy(children = node.children.map { addEqualMullion(it, targetId, axis) })
+    if (node.children.isEmpty()) return node
+    return node.copy(children = node.children.map { addMullionInSelectedCell(it, targetId, axis) })
 }
 
-private fun redistributeChildren(parent: CellNode, axis: String, parts: Int): CellNode {
+private fun splitCellEqually(parent: CellNode, axis: String, parts: Int): CellNode {
     val children = if (axis == "H") {
         val base = (parent.heightMm / parts).coerceAtLeast(120)
         val rem = parent.heightMm - base * (parts - 1)
