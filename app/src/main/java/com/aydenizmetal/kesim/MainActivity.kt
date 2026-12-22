@@ -7,7 +7,6 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
-import android.graphics.DashPathEffect
 import android.graphics.Paint
 import android.graphics.RectF
 import android.graphics.Typeface
@@ -24,9 +23,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -81,10 +83,35 @@ import java.util.UUID
 import kotlin.math.roundToInt
 
 private enum class DragTool { DIKEY_KAYIT, YATAY_KAYIT }
-private enum class KayitSplitMode(val label: String, val parts: Int) { HALF("1/2 Ortadan", 2), THIRD("1/3 Üç Eşit", 3) }
 private enum class ArrowDir { LEFT, RIGHT }
 private enum class CellContent { DOOR, SASH }
 private enum class ExportFormat(val ext: String, val mime: String) { JPG("jpg", "image/jpeg"), PDF("pdf", "application/pdf") }
+
+private enum class ProfileColor(
+    val label: String,
+    val lightHex: Long,
+    val midHex: Long,
+    val darkHex: Long
+) {
+    METALLIC_GRAY("Metalik Gri", 0xFFD1D5DB, 0xFF94A3B8, 0xFF475569),
+    ANTHRACITE("Antrasit", 0xFF475569, 0xFF334155, 0xFF0F172A),
+    WHITE("Beyaz", 0xFFFFFFFF, 0xFFE2E8F0, 0xFF94A3B8),
+    GOLDEN_OAK("Altın Meşe", 0xFFD4A373, 0xFFA47148, 0xFF5D3A1A),
+    BRONZE("Bronz", 0xFF8D6E63, 0xFF5D4037, 0xFF3E2723),
+    BLACK("Siyah", 0xFF334155, 0xFF1E293B, 0xFF020617);
+
+    fun light() = Color(lightHex)
+    fun mid() = Color(midHex)
+    fun dark() = Color(darkHex)
+    fun brushH() = Brush.verticalGradient(listOf(light(), mid(), dark()))
+    fun brushV() = Brush.horizontalGradient(listOf(light(), mid(), dark()))
+    fun frameBrush() = Brush.linearGradient(listOf(light(), mid(), dark()))
+
+    companion object {
+        fun fromName(name: String?): ProfileColor =
+            entries.firstOrNull { it.name == name } ?: METALLIC_GRAY
+    }
+}
 
 private data class SashOrDoor(
     val type: CellContent,
@@ -107,6 +134,7 @@ private data class PozItem(
     val widthMm: Int,
     val heightMm: Int,
     val profileSeries: String,
+    val profileColor: ProfileColor = ProfileColor.METALLIC_GRAY,
     val root: CellNode
 )
 
@@ -124,12 +152,14 @@ private data class ProjectReport(
     val kasaMeters: Double,
     val kayitMeters: Double,
     val kanatMeters: Double,
+    val citaMeters: Double,
     val camAreaM2: Double,
     val esikDusulenMeters: Double,
     val esikSilinenAdet: Int,
     val kasaBars: List<StockBarPlan>,
     val kayitBars: List<StockBarPlan>,
-    val kanatBars: List<StockBarPlan>
+    val kanatBars: List<StockBarPlan>,
+    val citaBars: List<StockBarPlan>
 )
 
 private data class ThresholdGap(val startRatio: Float, val endRatio: Float)
@@ -140,8 +170,8 @@ class MainActivity : ComponentActivity() {
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(
-                    primary = Color(0xFF16324F),
-                    secondary = Color(0xFF2B6CB0),
+                    primary = Color(0xFF334155),
+                    secondary = Color(0xFF64748B),
                     background = Color(0xFFE9EEF3),
                     surface = Color(0xFFFDFEFE)
                 )
@@ -166,7 +196,15 @@ private fun AydenizApp() {
             projects = savedProjects,
             onStartNew = { name ->
                 val clean = name.trim().ifEmpty { "Müşteri" }
-                val poz1 = PozItem("poz_1", "Poz 1", 3200, 2700, "Aldoks", CellNode("root", 3200, 2700))
+                val poz1 = PozItem(
+                    id = "poz_1",
+                    title = "Poz 1",
+                    widthMm = 3200,
+                    heightMm = 2700,
+                    profileSeries = "Aldoks",
+                    profileColor = ProfileColor.METALLIC_GRAY,
+                    root = CellNode("root", 3200, 2700)
+                )
                 activeProject = SavedProject("proj_${System.currentTimeMillis()}", clean, System.currentTimeMillis(), listOf(poz1))
             },
             onOpen = { activeProject = it },
@@ -204,7 +242,7 @@ private fun HomeScreen(
         topBar = {
             TopAppBar(
                 title = { Text("Aydeniz Metal", color = Color.White, fontWeight = FontWeight.Bold) },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF16324F))
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF334155))
             )
         }
     ) { padding ->
@@ -216,7 +254,7 @@ private fun HomeScreen(
             item {
                 Surface(shape = RoundedCornerShape(16.dp), shadowElevation = 3.dp, color = Color.White) {
                     Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Text("Yeni Müşteri Projesi", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF16324F))
+                        Text("Yeni Müşteri Projesi", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Color(0xFF334155))
                         OutlinedTextField(
                             value = customerInput,
                             onValueChange = onCustomerChange,
@@ -281,7 +319,6 @@ private fun EditorScreen(
     var redoStack by remember(currentPoz.id) { mutableStateOf(listOf<CellNode>()) }
 
     var selectedId by remember(currentPoz.id) { mutableStateOf<String?>(findFirstLeafId(currentPoz.root)) }
-    var kayitMode by remember { mutableStateOf(KayitSplitMode.HALF) }
     var activeTab by remember { mutableStateOf(0) }
     var statusNote by remember { mutableStateOf<String?>(null) }
 
@@ -333,10 +370,10 @@ private fun EditorScreen(
     fun applyKayit(candidateId: String?, tool: DragTool) {
         val targetId = resolveTargetLeafId(candidateId) ?: return
         val axis = if (tool == DragTool.YATAY_KAYIT) "H" else "V"
-        val updatedRoot = splitLeaf(currentPoz.root, targetId, axis, kayitMode)
+        val updatedRoot = addEqualMullion(currentPoz.root, targetId, axis)
         mutatePoz({ it.copy(root = updatedRoot) })
-        selectedId = findFirstLeafId(findNode(updatedRoot, targetId) ?: updatedRoot)
-        statusNote = if (axis == "H") "Yatay kayıt eklendi" else "Dikey kayıt eklendi"
+        selectedId = resolveTargetLeafId(targetId)
+        statusNote = if (axis == "H") "Yatay kayıt eklendi (ortalandı)" else "Dikey kayıt eklendi (ortalandı)"
     }
 
     fun applyContent(type: CellContent, dir: ArrowDir) {
@@ -372,7 +409,11 @@ private fun EditorScreen(
                 title = {
                     Column {
                         Text(project.customerName, color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                        Text("${currentPoz.title} • ${currentPoz.profileSeries}", color = Color.White.copy(alpha = 0.8f), fontSize = 12.sp)
+                        Text(
+                            "${currentPoz.title} • ${currentPoz.profileSeries} • ${currentPoz.profileColor.label}",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 12.sp
+                        )
                     }
                 },
                 actions = {
@@ -399,7 +440,7 @@ private fun EditorScreen(
                         statusNote = "Kaydedildi"
                     }) { Icon(Icons.Default.Save, null, tint = Color.White) }
                 },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF16324F))
+                colors = TopAppBarDefaults.topAppBarColors(containerColor = Color(0xFF334155))
             )
         }
     ) { padding ->
@@ -410,7 +451,11 @@ private fun EditorScreen(
                 verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 item {
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         pozlar.forEachIndexed { i, p ->
                             FilterChip(
                                 selected = i == activePozIndex,
@@ -425,6 +470,7 @@ private fun EditorScreen(
                                 widthMm = currentPoz.widthMm,
                                 heightMm = currentPoz.heightMm,
                                 profileSeries = currentPoz.profileSeries,
+                                profileColor = currentPoz.profileColor,
                                 root = CellNode("root", currentPoz.widthMm, currentPoz.heightMm)
                             )
                             pozlar = pozlar + next
@@ -447,7 +493,7 @@ private fun EditorScreen(
                         FilterChip(selected = activeTab == 0, onClick = { activeTab = 0 }, label = { Text("Çizim") })
                         FilterChip(selected = activeTab == 1, onClick = { activeTab = 1 }, label = { Text("Malzeme & Kesim") })
                         if (statusNote != null) {
-                            Text(statusNote!!, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF16324F))
+                            Text(statusNote!!, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF334155))
                         }
                     }
                 }
@@ -455,7 +501,7 @@ private fun EditorScreen(
                 if (activeTab == 0) {
                     item {
                         Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp, color = Color.White) {
-                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                                     OutlinedTextField(
                                         value = widthDraft,
@@ -479,15 +525,33 @@ private fun EditorScreen(
                                         Icon(Icons.Default.Check, contentDescription = "Uygula")
                                     }
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    KayitSplitMode.entries.forEach { mode ->
-                                        FilterChip(selected = kayitMode == mode, onClick = { kayitMode = mode }, label = { Text(mode.label) })
-                                    }
-                                    Spacer(Modifier.weight(1f))
+                                Row(
+                                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
                                     TextButton(onClick = {
                                         val nextSeries = if (currentPoz.profileSeries == "Aldoks") "C60" else "Aldoks"
                                         mutatePoz({ it.copy(profileSeries = nextSeries) }, recordUndo = false)
                                     }) { Text(currentPoz.profileSeries, fontWeight = FontWeight.Bold) }
+                                    ProfileColor.entries.forEach { pc ->
+                                        val isChosen = currentPoz.profileColor == pc
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(pc.mid())
+                                                .border(
+                                                    width = if (isChosen) 3.dp else 1.dp,
+                                                    color = if (isChosen) Color(0xFF0F172A) else Color(0xFF94A3B8),
+                                                    shape = CircleShape
+                                                )
+                                                .clickable {
+                                                    mutatePoz({ it.copy(profileColor = pc) }, recordUndo = false)
+                                                    statusNote = "Renk: ${pc.label}"
+                                                }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -499,8 +563,9 @@ private fun EditorScreen(
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                     DragChip(
                                         text = "Dikey Kayıt",
-                                        color = Color(0xFF16324F),
+                                        color = Color(0xFF475569),
                                         modifier = Modifier.weight(1f),
+                                        onTap = { applyKayit(selectedId, DragTool.DIKEY_KAYIT) },
                                         onStart = { activeDragTool = DragTool.DIKEY_KAYIT; dragPos = it },
                                         onMove = { dragPos = it; dropTargetId = findLeafAtPoint(currentPoz.root, canvasBounds, it) },
                                         onEnd = {
@@ -512,6 +577,7 @@ private fun EditorScreen(
                                         text = "Yatay Kayıt",
                                         color = Color(0xFF334155),
                                         modifier = Modifier.weight(1f),
+                                        onTap = { applyKayit(selectedId, DragTool.YATAY_KAYIT) },
                                         onStart = { activeDragTool = DragTool.YATAY_KAYIT; dragPos = it },
                                         onMove = { dragPos = it; dropTargetId = findLeafAtPoint(currentPoz.root, canvasBounds, it) },
                                         onEnd = {
@@ -520,19 +586,38 @@ private fun EditorScreen(
                                         }
                                     )
                                 }
-                                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                    Button(onClick = { applyContent(CellContent.DOOR, ArrowDir.LEFT) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) {
-                                        Text("Kapı Sola", fontSize = 11.sp)
-                                    }
-                                    Button(onClick = { applyContent(CellContent.DOOR, ArrowDir.RIGHT) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) {
-                                        Text("Kapı Sağa", fontSize = 11.sp)
-                                    }
-                                    FilledTonalButton(onClick = { applyContent(CellContent.SASH, ArrowDir.LEFT) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) {
-                                        Text("Kanat Sola", fontSize = 11.sp)
-                                    }
-                                    FilledTonalButton(onClick = { applyContent(CellContent.SASH, ArrowDir.RIGHT) }, modifier = Modifier.weight(1f), contentPadding = PaddingValues(6.dp)) {
-                                        Text("Kanat Sağa", fontSize = 11.sp)
-                                    }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+                                ) {
+                                    OpeningIconButton(
+                                        type = CellContent.DOOR,
+                                        arrowDir = ArrowDir.LEFT,
+                                        label = "Kapı",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { applyContent(CellContent.DOOR, ArrowDir.LEFT) }
+                                    )
+                                    OpeningIconButton(
+                                        type = CellContent.DOOR,
+                                        arrowDir = ArrowDir.RIGHT,
+                                        label = "Kapı",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { applyContent(CellContent.DOOR, ArrowDir.RIGHT) }
+                                    )
+                                    OpeningIconButton(
+                                        type = CellContent.SASH,
+                                        arrowDir = ArrowDir.LEFT,
+                                        label = "Kanat",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { applyContent(CellContent.SASH, ArrowDir.LEFT) }
+                                    )
+                                    OpeningIconButton(
+                                        type = CellContent.SASH,
+                                        arrowDir = ArrowDir.RIGHT,
+                                        label = "Kanat",
+                                        modifier = Modifier.weight(1f),
+                                        onClick = { applyContent(CellContent.SASH, ArrowDir.RIGHT) }
+                                    )
                                 }
                             }
                         }
@@ -547,6 +632,7 @@ private fun EditorScreen(
                         ) {
                             val ratio = (currentPoz.widthMm.toFloat() / currentPoz.heightMm.toFloat()).coerceIn(0.45f, 1.8f)
                             OuterFrame3D(
+                                profileColor = currentPoz.profileColor,
                                 gaps = thresholdGaps,
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -557,7 +643,7 @@ private fun EditorScreen(
                             ) {
                                 ProfileTree3D(
                                     node = currentPoz.root,
-                                    series = currentPoz.profileSeries,
+                                    profileColor = currentPoz.profileColor,
                                     selectedId = selectedId,
                                     dropTargetId = dropTargetId,
                                     onSelect = { selectedId = it.id },
@@ -575,55 +661,53 @@ private fun EditorScreen(
                         val sel = selectedId?.let { findNode(currentPoz.root, it) }
                         if (sel != null) {
                             Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp, color = Color.White) {
-                                Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Text("Seçili: ${sel.widthMm}×${sel.heightMm} mm", fontWeight = FontWeight.Bold)
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        OutlinedButton(onClick = {
-                                            editingNode = sel
-                                            nodeWText = sel.widthMm.toString()
-                                            nodeHText = sel.heightMm.toString()
-                                        }) {
-                                            Icon(Icons.Default.Edit, null, modifier = Modifier.size(16.dp))
-                                            Spacer(Modifier.width(4.dp))
-                                            Text("Ölçü")
-                                        }
-                                        OutlinedButton(onClick = { applyKayit(sel.id, DragTool.YATAY_KAYIT) }) { Text("+ Yatay") }
-                                        OutlinedButton(onClick = { applyKayit(sel.id, DragTool.DIKEY_KAYIT) }) { Text("+ Dikey") }
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().padding(12.dp),
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("${sel.widthMm}×${sel.heightMm}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                                    OutlinedButton(onClick = {
+                                        editingNode = sel
+                                        nodeWText = sel.widthMm.toString()
+                                        nodeHText = sel.heightMm.toString()
+                                    }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                                        Icon(Icons.Default.Edit, null, modifier = Modifier.size(15.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("Ölçü", fontSize = 12.sp)
                                     }
-                                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                        val c = sel.content
-                                        if (c != null) {
-                                            OutlinedButton(onClick = {
-                                                val nextDir = if (c.arrowDir == ArrowDir.LEFT) ArrowDir.RIGHT else ArrowDir.LEFT
-                                                mutatePoz({ it.copy(root = setContentOnLeaf(it.root, sel.id, c.copy(arrowDir = nextDir))) })
-                                            }) {
-                                                Icon(Icons.Default.SyncAlt, null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("Yön Çevir")
-                                            }
-                                            if (c.type == CellContent.DOOR) {
-                                                if (c.hasThreshold) {
-                                                    Button(
-                                                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C)),
-                                                        onClick = { mutatePoz({ it.copy(root = setThreshold(it.root, sel.id, false)) }) }
-                                                    ) { Text("Eşik Sil (${sel.widthMm} mm)") }
-                                                } else {
-                                                    OutlinedButton(onClick = { mutatePoz({ it.copy(root = setThreshold(it.root, sel.id, true)) }) }) {
-                                                        Text("Eşik Geri Al")
-                                                    }
-                                                }
+                                    val c = sel.content
+                                    if (c != null) {
+                                        OutlinedButton(onClick = {
+                                            val nextDir = if (c.arrowDir == ArrowDir.LEFT) ArrowDir.RIGHT else ArrowDir.LEFT
+                                            mutatePoz({ it.copy(root = setContentOnLeaf(it.root, sel.id, c.copy(arrowDir = nextDir))) })
+                                        }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp)) {
+                                            Icon(Icons.Default.SyncAlt, null, modifier = Modifier.size(15.dp))
+                                            Spacer(Modifier.width(4.dp))
+                                            Text("Yön", fontSize = 12.sp)
+                                        }
+                                        if (c.type == CellContent.DOOR) {
+                                            if (c.hasThreshold) {
+                                                Button(
+                                                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFB91C1C)),
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                    onClick = { mutatePoz({ it.copy(root = setThreshold(it.root, sel.id, false)) }) }
+                                                ) { Text("Eşik Sil", fontSize = 12.sp) }
+                                            } else {
+                                                OutlinedButton(
+                                                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 6.dp),
+                                                    onClick = { mutatePoz({ it.copy(root = setThreshold(it.root, sel.id, true)) }) }
+                                                ) { Text("Eşik Geri", fontSize = 12.sp) }
                                             }
                                         }
-                                        if (sel.id != "root") {
-                                            TextButton(onClick = {
-                                                val nextRoot = mergeParentSplit(currentPoz.root, sel.id)
-                                                mutatePoz({ it.copy(root = nextRoot) })
-                                                selectedId = resolveTargetLeafId(null)
-                                            }) {
-                                                Icon(Icons.Default.Merge, null, modifier = Modifier.size(16.dp))
-                                                Spacer(Modifier.width(4.dp))
-                                                Text("Birleştir", color = Color(0xFFB91C1C))
-                                            }
+                                    }
+                                    if (sel.id != "root") {
+                                        IconButton(onClick = {
+                                            val nextRoot = mergeParentSplit(currentPoz.root, sel.id)
+                                            mutatePoz({ it.copy(root = nextRoot) })
+                                            selectedId = resolveTargetLeafId(null)
+                                        }) {
+                                            Icon(Icons.Default.Merge, contentDescription = "Birleştir", tint = Color(0xFFB91C1C))
                                         }
                                     }
                                 }
@@ -675,6 +759,7 @@ private fun EditorScreen(
                                 Text("Kasa: ${"%.2f".format(report.kasaMeters)} m")
                                 Text("Kayıt: ${"%.2f".format(report.kayitMeters)} m")
                                 Text("Kapı / Kanat: ${"%.2f".format(report.kanatMeters)} m")
+                                Text("Cam Çıtası: ${"%.2f".format(report.citaMeters)} m")
                                 Text("Cam Alanı: ${"%.2f".format(report.camAreaM2)} m²")
                                 Text("Düşülen Eşik: ${"%.2f".format(report.esikDusulenMeters)} m (${report.esikSilinenAdet} kapı)")
                             }
@@ -683,13 +768,14 @@ private fun EditorScreen(
                     item { BarPlanCard("Kasa Optimizasyonu (6000 mm)", report.kasaBars) }
                     item { BarPlanCard("Kayıt Optimizasyonu (6000 mm)", report.kayitBars) }
                     item { BarPlanCard("Kanat Optimizasyonu (6000 mm)", report.kanatBars) }
+                    item { BarPlanCard("Cam Çıtası Optimizasyonu (6000 mm)", report.citaBars) }
                 }
             }
 
             if (activeDragTool != null) {
                 Surface(
                     modifier = Modifier.offset { IntOffset((dragPos.x - 55f).roundToInt(), (dragPos.y - 45f).roundToInt()) },
-                    color = Color(0xFF16324F),
+                    color = Color(0xFF334155),
                     shape = RoundedCornerShape(8.dp),
                     shadowElevation = 8.dp
                 ) {
@@ -739,39 +825,82 @@ private fun EditorScreen(
     }
 }
 
+@Composable
+private fun OpeningIconButton(
+    type: CellContent,
+    arrowDir: ArrowDir,
+    label: String,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(10.dp),
+        color = if (type == CellContent.DOOR) Color(0xFFF3ECE7) else Color(0xFFEFF6FF),
+        border = androidx.compose.foundation.BorderStroke(
+            1.dp,
+            if (type == CellContent.DOOR) Color(0xFF8D4E2A).copy(alpha = 0.45f) else Color(0xFF334155).copy(alpha = 0.35f)
+        ),
+        modifier = modifier
+            .height(50.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Column(
+            modifier = Modifier.fillMaxSize().padding(vertical = 4.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            Canvas(modifier = Modifier.size(28.dp, 26.dp)) {
+                val stroke = if (type == CellContent.DOOR) Color(0xFF5D2E14) else Color(0xFF334155)
+                drawRect(stroke, Offset(2f, 2f), Size(size.width - 4f, size.height - 4f), style = Stroke(2.2f))
+                val hingeLeft = arrowDir == ArrowDir.LEFT
+                val hx = if (hingeLeft) 2f else size.width - 2f
+                val ox = if (hingeLeft) size.width - 2f else 2f
+                val tri = Path().apply {
+                    moveTo(hx, 2f)
+                    lineTo(ox, size.height / 2f)
+                    lineTo(hx, size.height - 2f)
+                }
+                drawPath(tri, stroke, style = Stroke(1.8f, pathEffect = PathEffect.dashPathEffect(floatArrayOf(4f, 3f), 0f)))
+                drawCircle(stroke, radius = 2.2f, center = Offset(if (hingeLeft) size.width - 6f else 6f, size.height / 2f))
+            }
+            Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = Color(0xFF334155))
+        }
+    }
+}
+
 private fun buildReportLines(customer: String, pozlar: List<PozItem>, r: ProjectReport): List<String> = buildList {
     add("Müşteri: $customer   |   Poz Sayısı: ${pozlar.size}")
     add("Kasa: ${"%.2f".format(r.kasaMeters)} m (${r.kasaBars.size} boy)  |  Kayıt: ${"%.2f".format(r.kayitMeters)} m (${r.kayitBars.size} boy)")
-    add("Kanat: ${"%.2f".format(r.kanatMeters)} m (${r.kanatBars.size} boy)  |  Cam: ${"%.2f".format(r.camAreaM2)} m²")
-    add("Düşülen Eşik: ${"%.2f".format(r.esikDusulenMeters)} m (${r.esikSilinenAdet} kapı)")
+    add("Kanat: ${"%.2f".format(r.kanatMeters)} m (${r.kanatBars.size} boy)  |  Çıta: ${"%.2f".format(r.citaMeters)} m (${r.citaBars.size} boy)")
+    add("Cam: ${"%.2f".format(r.camAreaM2)} m²  |  Düşülen Eşik: ${"%.2f".format(r.esikDusulenMeters)} m (${r.esikSilinenAdet} kapı)")
     add(" ")
     r.kasaBars.forEach { b -> add("Kasa Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
     r.kayitBars.forEach { b -> add("Kayıt Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
     r.kanatBars.forEach { b -> add("Kanat Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
+    r.citaBars.forEach { b -> add("Çıta Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
 }
 
 private fun drawPozDiagramOnCanvas(canvas: AndroidCanvas, poz: PozItem, rect: RectF) {
     val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.parseColor("#1E293B")
+        color = poz.profileColor.midHex.toInt()
         style = Paint.Style.FILL
+    }
+    val frameBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = poz.profileColor.darkHex.toInt()
+        style = Paint.Style.STROKE
+        strokeWidth = 1.5f
     }
     val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.parseColor("#DCE7F2")
         style = Paint.Style.FILL
     }
-    val gapPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.parseColor("#DC2626")
-        style = Paint.Style.STROKE
-        strokeWidth = 3f
-        pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
-    }
     val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.parseColor("#0F172A")
-        textSize = 16f
+        textSize = 15f
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
 
-    val title = "${poz.title} (${poz.widthMm}×${poz.heightMm} mm • ${poz.profileSeries})"
+    val title = "${poz.title} (${poz.widthMm}×${poz.heightMm} mm • ${poz.profileSeries} • ${poz.profileColor.label})"
     canvas.drawText(title, rect.left, rect.top - 10f, labelPaint)
 
     val t = 10f
@@ -785,10 +914,11 @@ private fun drawPozDiagramOnCanvas(canvas: AndroidCanvas, poz: PozItem, rect: Re
         val gs = rect.left + g.startRatio * rect.width()
         val ge = rect.left + g.endRatio * rect.width()
         if (gs > cursor) canvas.drawRect(cursor, rect.bottom - t, gs, rect.bottom, framePaint)
-        canvas.drawLine(gs, rect.bottom - t / 2f, ge, rect.bottom - t / 2f, gapPaint)
         cursor = ge
     }
     if (cursor < rect.right) canvas.drawRect(cursor, rect.bottom - t, rect.right, rect.bottom, framePaint)
+
+    canvas.drawRect(rect, frameBorderPaint)
 
     val inner = RectF(rect.left + t, rect.top + t, rect.right - t, rect.bottom - t)
     fun drawNode(node: CellNode, r: RectF) {
@@ -821,14 +951,14 @@ private fun drawPozDiagramOnCanvas(canvas: AndroidCanvas, poz: PozItem, rect: Re
         } else {
             canvas.drawRect(r, glassPaint)
             val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.parseColor("#475569")
+                color = android.graphics.Color.parseColor("#64748B")
                 style = Paint.Style.STROKE
-                strokeWidth = 2f
+                strokeWidth = 1.8f
             }
             canvas.drawRect(r, borderPaint)
             node.content?.let { c ->
                 val leafStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    color = if (c.type == CellContent.DOOR) android.graphics.Color.parseColor("#5D2E14") else android.graphics.Color.parseColor("#1E3A5F")
+                    color = if (c.type == CellContent.DOOR) android.graphics.Color.parseColor("#5D2E14") else poz.profileColor.darkHex.toInt()
                     style = Paint.Style.STROKE
                     strokeWidth = 5f
                 }
@@ -864,7 +994,7 @@ private fun exportReportCacheFile(
             val canvas = AndroidCanvas(bmp)
             canvas.drawColor(android.graphics.Color.parseColor("#F8FAFC"))
 
-            canvas.drawRect(0f, 0f, width.toFloat(), 96f, Paint().apply { color = android.graphics.Color.parseColor("#16324F") })
+            canvas.drawRect(0f, 0f, width.toFloat(), 96f, Paint().apply { color = android.graphics.Color.parseColor("#334155") })
             canvas.drawText("Aydeniz Metal — Poz Çizimi & Kesim Raporu", 36f, 60f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = android.graphics.Color.WHITE
                 textSize = 34f
@@ -902,7 +1032,7 @@ private fun exportReportCacheFile(
             var canvas = page.canvas
 
             val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = android.graphics.Color.parseColor("#16324F")
+                color = android.graphics.Color.parseColor("#334155")
                 textSize = 17f
                 typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
             }
@@ -984,6 +1114,7 @@ private fun shareExportedFile(context: Context, file: File, mimeType: String) {
 
 @Composable
 private fun OuterFrame3D(
+    profileColor: ProfileColor,
     gaps: List<ThresholdGap>,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
@@ -991,30 +1122,24 @@ private fun OuterFrame3D(
     Box(modifier = modifier) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val frameT = 9.dp.toPx()
-            val frameBrush = Brush.linearGradient(listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0F172A)))
+            val frameBrush = profileColor.frameBrush()
             drawRect(frameBrush, Offset.Zero, Size(size.width, frameT))
             drawRect(frameBrush, Offset.Zero, Size(frameT, size.height))
             drawRect(frameBrush, Offset(size.width - frameT, 0f), Size(frameT, size.height))
 
             val merged = mergeGaps(gaps)
             var cursor = 0f
-            val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 7f), 0f)
             for (gap in merged) {
                 val gStart = (gap.startRatio * size.width).coerceIn(0f, size.width)
                 val gEnd = (gap.endRatio * size.width).coerceIn(gStart, size.width)
-                if (gStart > cursor) drawRect(frameBrush, Offset(cursor, size.height - frameT), Size(gStart - cursor, frameT))
-                if (gEnd > gStart) {
-                    drawLine(
-                        color = Color(0xFFDC2626),
-                        start = Offset(gStart, size.height - frameT * 0.5f),
-                        end = Offset(gEnd, size.height - frameT * 0.5f),
-                        strokeWidth = 2.5.dp.toPx(),
-                        pathEffect = dash
-                    )
+                if (gStart > cursor) {
+                    drawRect(frameBrush, Offset(cursor, size.height - frameT), Size(gStart - cursor, frameT))
                 }
                 cursor = gEnd
             }
-            if (cursor < size.width) drawRect(frameBrush, Offset(cursor, size.height - frameT), Size(size.width - cursor, frameT))
+            if (cursor < size.width) {
+                drawRect(frameBrush, Offset(cursor, size.height - frameT), Size(size.width - cursor, frameT))
+            }
         }
         Box(modifier = Modifier.fillMaxSize().padding(9.dp), content = content)
     }
@@ -1065,10 +1190,11 @@ private fun collectBottomThresholdGaps(
 private fun buildShareText(customer: String, pozlar: List<PozItem>, r: ProjectReport): String = buildString {
     appendLine("AYDENİZ METAL - KESİM LİSTESİ")
     appendLine("Müşteri: $customer | Poz Sayısı: ${pozlar.size}")
-    pozlar.forEach { appendLine("• ${it.title}: ${it.widthMm}×${it.heightMm} mm (${it.profileSeries})") }
+    pozlar.forEach { appendLine("• ${it.title}: ${it.widthMm}×${it.heightMm} mm (${it.profileSeries} • ${it.profileColor.label})") }
     appendLine("Kasa: ${"%.2f".format(r.kasaMeters)} m (${r.kasaBars.size} boy)")
     appendLine("Kayıt: ${"%.2f".format(r.kayitMeters)} m (${r.kayitBars.size} boy)")
     appendLine("Kapı/Kanat: ${"%.2f".format(r.kanatMeters)} m (${r.kanatBars.size} boy)")
+    appendLine("Cam Çıtası: ${"%.2f".format(r.citaMeters)} m (${r.citaBars.size} boy)")
     appendLine("Cam: ${"%.2f".format(r.camAreaM2)} m² | Düşülen Eşik: ${"%.2f".format(r.esikDusulenMeters)} m")
 }
 
@@ -1090,6 +1216,7 @@ private fun DragChip(
     text: String,
     color: Color,
     modifier: Modifier = Modifier,
+    onTap: () -> Unit,
     onStart: (Offset) -> Unit,
     onMove: (Offset) -> Unit,
     onEnd: () -> Unit
@@ -1101,6 +1228,7 @@ private fun DragChip(
             .height(44.dp)
             .clip(RoundedCornerShape(10.dp))
             .background(color)
+            .clickable(onClick = onTap)
             .onGloballyPositioned { origin = it.boundsInRoot().topLeft }
             .pointerInput(text) {
                 detectDragGestures(
@@ -1117,7 +1245,7 @@ private fun DragChip(
 @Composable
 private fun ProfileTree3D(
     node: CellNode,
-    series: String,
+    profileColor: ProfileColor,
     selectedId: String?,
     dropTargetId: String?,
     onSelect: (CellNode) -> Unit,
@@ -1125,10 +1253,6 @@ private fun ProfileTree3D(
 ) {
     val isSel = node.id == selectedId
     val isDrop = node.id == dropTargetId && node.children.isEmpty()
-    val kayitBrushH = if (series == "C60") Brush.verticalGradient(listOf(Color(0xFF64748B), Color(0xFF1E293B), Color(0xFF0F172A)))
-    else Brush.verticalGradient(listOf(Color(0xFF94A3B8), Color(0xFF334155), Color(0xFF0F172A)))
-    val kayitBrushV = if (series == "C60") Brush.horizontalGradient(listOf(Color(0xFF64748B), Color(0xFF1E293B), Color(0xFF0F172A)))
-    else Brush.horizontalGradient(listOf(Color(0xFF94A3B8), Color(0xFF334155), Color(0xFF0F172A)))
 
     if (node.children.isNotEmpty()) {
         if (node.splitAxis == "H") {
@@ -1136,9 +1260,9 @@ private fun ProfileTree3D(
             Column(modifier = Modifier.fillMaxSize()) {
                 node.children.forEachIndexed { idx, ch ->
                     Box(modifier = Modifier.weight((ch.heightMm.coerceAtLeast(1) / totalH).coerceAtLeast(0.05f)).fillMaxWidth()) {
-                        ProfileTree3D(ch, series, selectedId, dropTargetId, onSelect, onEdit)
+                        ProfileTree3D(ch, profileColor, selectedId, dropTargetId, onSelect, onEdit)
                     }
-                    if (idx < node.children.lastIndex) Box(modifier = Modifier.fillMaxWidth().height(9.dp).background(kayitBrushH))
+                    if (idx < node.children.lastIndex) Box(modifier = Modifier.fillMaxWidth().height(9.dp).background(profileColor.brushH()))
                 }
             }
         } else {
@@ -1146,9 +1270,9 @@ private fun ProfileTree3D(
             Row(modifier = Modifier.fillMaxSize()) {
                 node.children.forEachIndexed { idx, ch ->
                     Box(modifier = Modifier.weight((ch.widthMm.coerceAtLeast(1) / totalW).coerceAtLeast(0.05f)).fillMaxHeight()) {
-                        ProfileTree3D(ch, series, selectedId, dropTargetId, onSelect, onEdit)
+                        ProfileTree3D(ch, profileColor, selectedId, dropTargetId, onSelect, onEdit)
                     }
-                    if (idx < node.children.lastIndex) Box(modifier = Modifier.width(9.dp).fillMaxHeight().background(kayitBrushV))
+                    if (idx < node.children.lastIndex) Box(modifier = Modifier.width(9.dp).fillMaxHeight().background(profileColor.brushV()))
                 }
             }
         }
@@ -1168,7 +1292,7 @@ private fun ProfileTree3D(
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawAluminumGlass(size)
-                node.content?.let { drawRealisticDoorOrSash(it) }
+                node.content?.let { drawRealisticDoorOrSash(it, profileColor) }
             }
             Text(
                 "${node.widthMm}×${node.heightMm}",
@@ -1211,15 +1335,15 @@ private fun DrawScope.drawAluminumGlass(size: Size) {
     )
 }
 
-private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor) {
+private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor, profileColor: ProfileColor) {
     val pad = 7.dp.toPx()
     val w = size.width - pad * 2
     val h = size.height - pad * 2
     if (w <= 12f || h <= 12f) return
 
     val isDoor = content.type == CellContent.DOOR
-    val outerColor = if (isDoor) Color(0xFF5D2E14) else Color(0xFF1E3A5F)
-    val innerColor = if (isDoor) Color(0xFF8D4E2A) else Color(0xFF3B6691)
+    val outerColor = if (isDoor) Color(0xFF5D2E14) else profileColor.dark()
+    val innerColor = if (isDoor) Color(0xFF8D4E2A) else profileColor.mid()
 
     drawRect(outerColor, Offset(pad, pad), Size(w, h), style = Stroke(width = 7.dp.toPx()))
     drawRect(
@@ -1269,22 +1393,32 @@ private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor) {
     }
 }
 
-private fun splitLeaf(node: CellNode, targetId: String, axis: String, mode: KayitSplitMode): CellNode {
-    if (node.id == targetId && node.children.isEmpty()) {
-        val parts = mode.parts
-        val children = if (axis == "H") {
-            val base = (node.heightMm / parts).coerceAtLeast(120)
-            val rem = node.heightMm - base * (parts - 1)
-            (0 until parts).map { i -> CellNode("${node.id}_h${UUID.randomUUID().toString().take(6)}_$i", node.widthMm, if (i == parts - 1) rem else base) }
-        } else {
-            val base = (node.widthMm / parts).coerceAtLeast(120)
-            val rem = node.widthMm - base * (parts - 1)
-            (0 until parts).map { i -> CellNode("${node.id}_v${UUID.randomUUID().toString().take(6)}_$i", if (i == parts - 1) rem else base, node.heightMm) }
-        }
-        return node.copy(splitAxis = axis, children = children, content = null)
+private fun addEqualMullion(node: CellNode, targetId: String, axis: String): CellNode {
+    if (node.children.isEmpty()) {
+        if (node.id != targetId) return node
+        return redistributeChildren(node, axis, 2)
     }
-    if (node.children.isEmpty()) return node
-    return node.copy(children = node.children.map { splitLeaf(it, targetId, axis, mode) })
+    if (node.children.any { it.id == targetId && it.children.isEmpty() } && node.splitAxis == axis) {
+        return redistributeChildren(node, axis, node.children.size + 1)
+    }
+    return node.copy(children = node.children.map { addEqualMullion(it, targetId, axis) })
+}
+
+private fun redistributeChildren(parent: CellNode, axis: String, parts: Int): CellNode {
+    val children = if (axis == "H") {
+        val base = (parent.heightMm / parts).coerceAtLeast(120)
+        val rem = parent.heightMm - base * (parts - 1)
+        (0 until parts).map { i ->
+            CellNode("${parent.id}_h${UUID.randomUUID().toString().take(6)}_$i", parent.widthMm, if (i == parts - 1) rem else base)
+        }
+    } else {
+        val base = (parent.widthMm / parts).coerceAtLeast(120)
+        val rem = parent.widthMm - base * (parts - 1)
+        (0 until parts).map { i ->
+            CellNode("${parent.id}_v${UUID.randomUUID().toString().take(6)}_$i", if (i == parts - 1) rem else base, parent.heightMm)
+        }
+    }
+    return parent.copy(splitAxis = axis, children = children, content = null)
 }
 
 private fun setContentOnLeaf(node: CellNode, targetId: String, content: SashOrDoor): CellNode =
@@ -1399,6 +1533,7 @@ private fun computeReport(pozlar: List<PozItem>, stockMm: Int): ProjectReport {
     val kasa = mutableListOf<CutPiece>()
     val kayit = mutableListOf<CutPiece>()
     val kanat = mutableListOf<CutPiece>()
+    val cita = mutableListOf<CutPiece>()
     var esikDusulenMm = 0
     var esikSilinenAdet = 0
     var camAreaMm2 = 0.0
@@ -1414,6 +1549,10 @@ private fun computeReport(pozlar: List<PozItem>, stockMm: Int): ProjectReport {
                 n.children.forEach { walk(it) }
             } else {
                 camAreaMm2 += n.widthMm.toDouble() * n.heightMm.toDouble()
+                cita += CutPiece("${poz.title}-ÇıtaG", n.widthMm)
+                cita += CutPiece("${poz.title}-ÇıtaG", n.widthMm)
+                cita += CutPiece("${poz.title}-ÇıtaY", n.heightMm)
+                cita += CutPiece("${poz.title}-ÇıtaY", n.heightMm)
                 val c = n.content
                 if (c != null) {
                     kanat += CutPiece("${poz.title}-KanatY", n.heightMm)
@@ -1440,12 +1579,14 @@ private fun computeReport(pozlar: List<PozItem>, stockMm: Int): ProjectReport {
         kasaMeters = kasa.sumOf { it.lengthMm } / 1000.0,
         kayitMeters = kayit.sumOf { it.lengthMm } / 1000.0,
         kanatMeters = kanat.sumOf { it.lengthMm } / 1000.0,
+        citaMeters = cita.sumOf { it.lengthMm } / 1000.0,
         camAreaM2 = camAreaMm2 / 1_000_000.0,
         esikDusulenMeters = esikDusulenMm / 1000.0,
         esikSilinenAdet = esikSilinenAdet,
         kasaBars = packBars(kasa, stockMm),
         kayitBars = packBars(kayit, stockMm),
-        kanatBars = packBars(kanat, stockMm)
+        kanatBars = packBars(kanat, stockMm),
+        citaBars = packBars(cita, stockMm)
     )
 }
 
@@ -1478,7 +1619,8 @@ private fun saveProjects(context: Context, projects: List<SavedProject>) {
                 proj.pozlar.forEach { p ->
                     put(JSONObject().apply {
                         put("id", p.id); put("title", p.title); put("widthMm", p.widthMm)
-                        put("heightMm", p.heightMm); put("profileSeries", p.profileSeries); put("root", nodeToJson(p.root))
+                        put("heightMm", p.heightMm); put("profileSeries", p.profileSeries)
+                        put("profileColor", p.profileColor.name); put("root", nodeToJson(p.root))
                     })
                 }
             })
@@ -1501,7 +1643,15 @@ private fun loadProjects(context: Context): List<SavedProject> {
                 updatedAt = o.optLong("updatedAt", 0L),
                 pozlar = (0 until pArr.length()).map { j ->
                     val p = pArr.getJSONObject(j)
-                    PozItem(p.getString("id"), p.getString("title"), p.getInt("widthMm"), p.getInt("heightMm"), p.optString("profileSeries", "Aldoks"), jsonToNode(p.getJSONObject("root")))
+                    PozItem(
+                        p.getString("id"),
+                        p.getString("title"),
+                        p.getInt("widthMm"),
+                        p.getInt("heightMm"),
+                        p.optString("profileSeries", "Aldoks"),
+                        ProfileColor.fromName(p.optString("profileColor", ProfileColor.METALLIC_GRAY.name)),
+                        jsonToNode(p.getJSONObject("root"))
+                    )
                 }
             )
         }
