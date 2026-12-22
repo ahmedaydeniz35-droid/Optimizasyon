@@ -1,5 +1,3 @@
-yaml
-26 satır
 name: Build APK
 
 on:
