@@ -3,6 +3,12 @@ package com.aydenizmetal.kesim
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas as AndroidCanvas
+import android.graphics.Paint
+import android.graphics.Typeface
+import android.graphics.pdf.PdfDocument
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -25,7 +31,9 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Merge
+import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.SyncAlt
@@ -57,8 +65,11 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
 import java.util.UUID
 import kotlin.math.roundToInt
 
@@ -604,7 +615,7 @@ private fun EditorScreen(
                     val shareText = buildShareText(project.customerName, pozlar, report)
                     item {
                         Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp, color = Color.White) {
-                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                            Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text("Malzeme Özeti (${project.customerName})", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
                                     FilledTonalButton(onClick = {
@@ -615,6 +626,36 @@ private fun EditorScreen(
                                         Icon(Icons.Default.ContentCopy, null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text("Kopyala")
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            runCatching {
+                                                val file = exportJpegFile(context, project.customerName, pozlar, report)
+                                                shareExportedFile(context, file, "image/jpeg")
+                                                statusNote = "JPEG hazırlandı"
+                                            }.onFailure { statusNote = "JPEG hatası: ${it.message}" }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.Image, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("JPEG Gönder")
+                                    }
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                val file = exportPdfFile(context, project.customerName, pozlar, report)
+                                                shareExportedFile(context, file, "application/pdf")
+                                                statusNote = "PDF hazırlandı"
+                                            }.onFailure { statusNote = "PDF hatası: ${it.message}" }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(6.dp))
+                                        Text("PDF Gönder")
                                     }
                                 }
                                 Text("Kasa: ${"%.2f".format(report.kasaMeters)} m")
@@ -684,6 +725,111 @@ private fun EditorScreen(
     }
 }
 
+private fun buildReportLines(customer: String, pozlar: List<PozItem>, r: ProjectReport): List<String> = buildList {
+    add("AYDENİZ METAL - KESİM LİSTESİ")
+    add("Müşteri: $customer   |   Poz Sayısı: ${pozlar.size}")
+    pozlar.forEach { p -> add("• ${p.title}: ${p.widthMm}×${p.heightMm} mm (${p.profileSeries})") }
+    add("Kasa: ${"%.2f".format(r.kasaMeters)} m (${r.kasaBars.size} boy)")
+    add("Kayıt: ${"%.2f".format(r.kayitMeters)} m (${r.kayitBars.size} boy)")
+    add("Kapı/Kanat: ${"%.2f".format(r.kanatMeters)} m (${r.kanatBars.size} boy)")
+    add("Cam: ${"%.2f".format(r.camAreaM2)} m²   |   Düşülen Eşik: ${"%.2f".format(r.esikDusulenMeters)} m (${r.esikSilinenAdet} kapı)")
+    r.kasaBars.forEach { b -> add("Kasa Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
+    r.kayitBars.forEach { b -> add("Kayıt Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
+    r.kanatBars.forEach { b -> add("Kanat Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
+}
+
+private fun exportJpegFile(context: Context, customer: String, pozlar: List<PozItem>, r: ProjectReport): File {
+    val lines = buildReportLines(customer, pozlar, r)
+    val width = 1080
+    val lineHeight = 36
+    val height = (140 + lines.size * lineHeight).coerceAtLeast(600)
+    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    val canvas = AndroidCanvas(bmp)
+    canvas.drawColor(android.graphics.Color.parseColor("#F8FAFC"))
+
+    val headerPaint = Paint().apply {
+        color = android.graphics.Color.parseColor("#16324F")
+    }
+    canvas.drawRect(0f, 0f, width.toFloat(), 96f, headerPaint)
+
+    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.WHITE
+        textSize = 36f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    canvas.drawText("Aydeniz Metal — Kesim Raporu", 36f, 60f, titlePaint)
+
+    val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#0F172A")
+        textSize = 24f
+    }
+    var y = 140f
+    lines.drop(1).forEach { line ->
+        canvas.drawText(line.take(86), 36f, y, bodyPaint)
+        y += lineHeight.toFloat()
+    }
+
+    val safeName = customer.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "musteri" }
+    val outFile = File(context.cacheDir, "aydeniz_${safeName}.jpg")
+    FileOutputStream(outFile).use { fos -> bmp.compress(Bitmap.CompressFormat.JPEG, 92, fos) }
+    bmp.recycle()
+    return outFile
+}
+
+private fun exportPdfFile(context: Context, customer: String, pozlar: List<PozItem>, r: ProjectReport): File {
+    val pdf = PdfDocument()
+    val pageWidth = 595
+    val pageHeight = 842
+    val margin = 36f
+    val lineH = 20f
+
+    val lines = buildReportLines(customer, pozlar, r)
+    var pageIdx = 1
+    var page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIdx).create())
+    var canvas = page.canvas
+
+    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#16324F")
+        textSize = 18f
+        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+    }
+    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#0F172A")
+        textSize = 11f
+    }
+
+    canvas.drawText(lines.first(), margin, 56f, titlePaint)
+    var y = 90f
+    for (line in lines.drop(1)) {
+        if (y > pageHeight - 48f) {
+            pdf.finishPage(page)
+            pageIdx += 1
+            page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIdx).create())
+            canvas = page.canvas
+            y = 56f
+        }
+        canvas.drawText(line.take(96), margin, y, textPaint)
+        y += lineH
+    }
+    pdf.finishPage(page)
+
+    val safeName = customer.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "musteri" }
+    val outFile = File(context.cacheDir, "aydeniz_${safeName}.pdf")
+    FileOutputStream(outFile).use { fos -> pdf.writeTo(fos) }
+    pdf.close()
+    return outFile
+}
+
+private fun shareExportedFile(context: Context, file: File, mimeType: String) {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = mimeType
+        putExtra(Intent.EXTRA_STREAM, uri)
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    }
+    context.startActivity(Intent.createChooser(intent, "Kesim Raporunu Gönder").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+}
+
 @Composable
 private fun OuterFrame3D(
     gaps: List<ThresholdGap>,
@@ -696,14 +842,10 @@ private fun OuterFrame3D(
             val frameBrush = Brush.linearGradient(
                 listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0F172A))
             )
-            // Üst dış kasa
             drawRect(frameBrush, Offset.Zero, Size(size.width, frameT))
-            // Sol dış kasa
             drawRect(frameBrush, Offset.Zero, Size(frameT, size.height))
-            // Sağ dış kasa
             drawRect(frameBrush, Offset(size.width - frameT, 0f), Size(frameT, size.height))
 
-            // Alt dış kasa: eşiksiz kapı aralıklarında kasa silinir
             val merged = mergeGaps(gaps)
             var cursor = 0f
             val dash = PathEffect.dashPathEffect(floatArrayOf(8f, 7f), 0f)
@@ -711,11 +853,7 @@ private fun OuterFrame3D(
                 val gStart = (gap.startRatio * size.width).coerceIn(0f, size.width)
                 val gEnd = (gap.endRatio * size.width).coerceIn(gStart, size.width)
                 if (gStart > cursor) {
-                    drawRect(
-                        frameBrush,
-                        Offset(cursor, size.height - frameT),
-                        Size(gStart - cursor, frameT)
-                    )
+                    drawRect(frameBrush, Offset(cursor, size.height - frameT), Size(gStart - cursor, frameT))
                 }
                 if (gEnd > gStart) {
                     drawLine(
@@ -729,19 +867,10 @@ private fun OuterFrame3D(
                 cursor = gEnd
             }
             if (cursor < size.width) {
-                drawRect(
-                    frameBrush,
-                    Offset(cursor, size.height - frameT),
-                    Size(size.width - cursor, frameT)
-                )
+                drawRect(frameBrush, Offset(cursor, size.height - frameT), Size(size.width - cursor, frameT))
             }
         }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(9.dp),
-            content = content
-        )
+        Box(modifier = Modifier.fillMaxSize().padding(9.dp), content = content)
     }
 }
 
@@ -776,10 +905,8 @@ private fun collectBottomThresholdGaps(
     }
     val out = mutableListOf<ThresholdGap>()
     if (node.splitAxis == "H") {
-        val totalH = node.children.sumOf { it.heightMm.coerceAtLeast(1) }.toFloat()
         node.children.forEachIndexed { idx, ch ->
-            val childBottom = isBottomEdge && idx == node.children.lastIndex
-            if (childBottom) {
+            if (isBottomEdge && idx == node.children.lastIndex) {
                 out += collectBottomThresholdGaps(ch, x0, x1, true)
             }
         }
@@ -965,7 +1092,6 @@ private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor) {
     val outerColor = if (isDoor) Color(0xFF5D2E14) else Color(0xFF1E3A5F)
     val innerColor = if (isDoor) Color(0xFF8D4E2A) else Color(0xFF3B6691)
 
-    // Kapı/kanat kendi çerçevesi her zaman tam dört kenarlı
     drawRect(outerColor, Offset(pad, pad), Size(w, h), style = Stroke(width = 7.dp.toPx()))
     drawRect(
         innerColor,
