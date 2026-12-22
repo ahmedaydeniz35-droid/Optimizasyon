@@ -18,9 +18,6 @@ jobs:
           distribution: temurin
           java-version: "17"
 
-      - name: Set up Gradle
-        uses: gradle/gradle-setup-action@v3
-
       - name: Ensure FileProvider config
         run: |
           mkdir -p app/src/main/res/xml
@@ -54,12 +51,8 @@ jobs:
 
       - name: Build Debug APK
         run: |
-          if [ -f ./gradlew ]; then
-            chmod +x ./gradlew
-            ./gradlew assembleDebug
-          else
-            gradle assembleDebug
-          fi
+          chmod +x gradlew
+          ./gradlew assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
