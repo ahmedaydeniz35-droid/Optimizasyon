@@ -7,7 +7,9 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
+import android.graphics.DashPathEffect
 import android.graphics.Paint
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.os.Build
@@ -36,7 +38,6 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Merge
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Redo
@@ -83,6 +84,7 @@ private enum class DragTool { DIKEY_KAYIT, YATAY_KAYIT }
 private enum class KayitSplitMode(val label: String, val parts: Int) { HALF("1/2 Ortadan", 2), THIRD("1/3 Üç Eşit", 3) }
 private enum class ArrowDir { LEFT, RIGHT }
 private enum class CellContent { DOOR, SASH }
+private enum class ExportFormat(val ext: String, val mime: String) { JPG("jpg", "image/jpeg"), PDF("pdf", "application/pdf") }
 
 private data class SashOrDoor(
     val type: CellContent,
@@ -346,6 +348,21 @@ private fun EditorScreen(
     val report = remember(pozlar) { computeReport(pozlar, 6000) }
     val thresholdGaps = remember(currentPoz.root) { collectBottomThresholdGaps(currentPoz.root) }
 
+    fun handleExport(format: ExportFormat, share: Boolean) {
+        runCatching {
+            val file = exportReportCacheFile(context, project.customerName, pozlar, report, format)
+            if (share) {
+                shareExportedFile(context, file, format.mime)
+                statusNote = "${format.ext.uppercase()} paylaşım açıldı"
+            } else {
+                saveFileToDownloads(context, file, format.mime)
+                statusNote = "${format.ext.uppercase()} indirildi (Downloads/AydenizMetal)"
+            }
+        }.onFailure {
+            statusNote = "${format.ext.uppercase()} hatası: ${it.message}"
+        }
+    }
+
     Scaffold(
         topBar = {
             TopAppBar(
@@ -570,12 +587,8 @@ private fun EditorScreen(
                                             Spacer(Modifier.width(4.dp))
                                             Text("Ölçü")
                                         }
-                                        OutlinedButton(onClick = { applyKayit(sel.id, DragTool.YATAY_KAYIT) }) {
-                                            Text("+ Yatay")
-                                        }
-                                        OutlinedButton(onClick = { applyKayit(sel.id, DragTool.DIKEY_KAYIT) }) {
-                                            Text("+ Dikey")
-                                        }
+                                        OutlinedButton(onClick = { applyKayit(sel.id, DragTool.YATAY_KAYIT) }) { Text("+ Yatay") }
+                                        OutlinedButton(onClick = { applyKayit(sel.id, DragTool.DIKEY_KAYIT) }) { Text("+ Dikey") }
                                     }
                                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                                         val c = sel.content
@@ -623,7 +636,7 @@ private fun EditorScreen(
                         Surface(shape = RoundedCornerShape(14.dp), shadowElevation = 2.dp, color = Color.White) {
                             Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text("Malzeme Özeti (${project.customerName})", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
+                                    Text("Malzeme & Çizim Raporu", fontWeight = FontWeight.Bold, fontSize = 16.sp, modifier = Modifier.weight(1f))
                                     FilledTonalButton(onClick = {
                                         val cm = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
                                         cm.setPrimaryClip(ClipData.newPlainText("kesim_listesi", shareText))
@@ -635,65 +648,30 @@ private fun EditorScreen(
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    Button(
-                                        onClick = {
-                                            runCatching {
-                                                val cacheFile = exportJpegCacheFile(context, project.customerName, pozlar, report)
-                                                saveFileToDownloads(context, cacheFile, "image/jpeg")
-                                                statusNote = "JPG indirildi (Downloads/AydenizMetal)"
-                                            }.onFailure { statusNote = "JPG indirme hatası: ${it.message}" }
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
+                                    Button(onClick = { handleExport(ExportFormat.JPG, share = false) }, modifier = Modifier.weight(1f)) {
                                         Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text("JPG İndir", fontSize = 12.sp)
                                     }
-                                    FilledTonalButton(
-                                        onClick = {
-                                            runCatching {
-                                                val cacheFile = exportJpegCacheFile(context, project.customerName, pozlar, report)
-                                                shareExportedFile(context, cacheFile, "image/jpeg")
-                                                statusNote = "JPG paylaşım açıldı"
-                                            }.onFailure { statusNote = "JPG gönderme hatası: ${it.message}" }
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
+                                    FilledTonalButton(onClick = { handleExport(ExportFormat.JPG, share = true) }, modifier = Modifier.weight(1f)) {
                                         Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text("JPG Gönder", fontSize = 12.sp)
                                     }
                                 }
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    OutlinedButton(
-                                        onClick = {
-                                            runCatching {
-                                                val cacheFile = exportPdfCacheFile(context, project.customerName, pozlar, report)
-                                                saveFileToDownloads(context, cacheFile, "application/pdf")
-                                                statusNote = "PDF indirildi (Downloads/AydenizMetal)"
-                                            }.onFailure { statusNote = "PDF indirme hatası: ${it.message}" }
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
+                                    OutlinedButton(onClick = { handleExport(ExportFormat.PDF, share = false) }, modifier = Modifier.weight(1f)) {
                                         Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text("PDF İndir", fontSize = 12.sp)
                                     }
-                                    OutlinedButton(
-                                        onClick = {
-                                            runCatching {
-                                                val cacheFile = exportPdfCacheFile(context, project.customerName, pozlar, report)
-                                                shareExportedFile(context, cacheFile, "application/pdf")
-                                                statusNote = "PDF paylaşım açıldı"
-                                            }.onFailure { statusNote = "PDF gönderme hatası: ${it.message}" }
-                                        },
-                                        modifier = Modifier.weight(1f)
-                                    ) {
+                                    OutlinedButton(onClick = { handleExport(ExportFormat.PDF, share = true) }, modifier = Modifier.weight(1f)) {
                                         Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(16.dp))
                                         Spacer(Modifier.width(4.dp))
                                         Text("PDF Gönder", fontSize = 12.sp)
                                     }
                                 }
+                                Text("Müşteri: ${project.customerName} • ${pozlar.size} Poz", fontSize = 12.sp, color = Color(0xFF475569))
                                 Text("Kasa: ${"%.2f".format(report.kasaMeters)} m")
                                 Text("Kayıt: ${"%.2f".format(report.kayitMeters)} m")
                                 Text("Kapı / Kanat: ${"%.2f".format(report.kanatMeters)} m")
@@ -762,96 +740,212 @@ private fun EditorScreen(
 }
 
 private fun buildReportLines(customer: String, pozlar: List<PozItem>, r: ProjectReport): List<String> = buildList {
-    add("AYDENİZ METAL - KESİM LİSTESİ")
     add("Müşteri: $customer   |   Poz Sayısı: ${pozlar.size}")
-    pozlar.forEach { p -> add("• ${p.title}: ${p.widthMm}×${p.heightMm} mm (${p.profileSeries})") }
-    add("Kasa: ${"%.2f".format(r.kasaMeters)} m (${r.kasaBars.size} boy)")
-    add("Kayıt: ${"%.2f".format(r.kayitMeters)} m (${r.kayitBars.size} boy)")
-    add("Kapı/Kanat: ${"%.2f".format(r.kanatMeters)} m (${r.kanatBars.size} boy)")
-    add("Cam: ${"%.2f".format(r.camAreaM2)} m²   |   Düşülen Eşik: ${"%.2f".format(r.esikDusulenMeters)} m (${r.esikSilinenAdet} kapı)")
+    add("Kasa: ${"%.2f".format(r.kasaMeters)} m (${r.kasaBars.size} boy)  |  Kayıt: ${"%.2f".format(r.kayitMeters)} m (${r.kayitBars.size} boy)")
+    add("Kanat: ${"%.2f".format(r.kanatMeters)} m (${r.kanatBars.size} boy)  |  Cam: ${"%.2f".format(r.camAreaM2)} m²")
+    add("Düşülen Eşik: ${"%.2f".format(r.esikDusulenMeters)} m (${r.esikSilinenAdet} kapı)")
+    add(" ")
     r.kasaBars.forEach { b -> add("Kasa Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
     r.kayitBars.forEach { b -> add("Kayıt Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
     r.kanatBars.forEach { b -> add("Kanat Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
 }
 
-private fun exportJpegCacheFile(context: Context, customer: String, pozlar: List<PozItem>, r: ProjectReport): File {
-    val lines = buildReportLines(customer, pozlar, r)
-    val width = 1080
-    val lineHeight = 36
-    val height = (140 + lines.size * lineHeight).coerceAtLeast(600)
-    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-    val canvas = AndroidCanvas(bmp)
-    canvas.drawColor(android.graphics.Color.parseColor("#F8FAFC"))
-
-    val headerPaint = Paint().apply { color = android.graphics.Color.parseColor("#16324F") }
-    canvas.drawRect(0f, 0f, width.toFloat(), 96f, headerPaint)
-
-    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.WHITE
-        textSize = 36f
+private fun drawPozDiagramOnCanvas(canvas: AndroidCanvas, poz: PozItem, rect: RectF) {
+    val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#1E293B")
+        style = Paint.Style.FILL
+    }
+    val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#DCE7F2")
+        style = Paint.Style.FILL
+    }
+    val gapPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#DC2626")
+        style = Paint.Style.STROKE
+        strokeWidth = 3f
+        pathEffect = DashPathEffect(floatArrayOf(10f, 8f), 0f)
+    }
+    val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.parseColor("#0F172A")
+        textSize = 16f
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
-    canvas.drawText("Aydeniz Metal — Kesim Raporu", 36f, 60f, titlePaint)
 
-    val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.parseColor("#0F172A")
-        textSize = 24f
-    }
-    var y = 140f
-    lines.drop(1).forEach { line ->
-        canvas.drawText(line.take(86), 36f, y, bodyPaint)
-        y += lineHeight.toFloat()
-    }
+    val title = "${poz.title} (${poz.widthMm}×${poz.heightMm} mm • ${poz.profileSeries})"
+    canvas.drawText(title, rect.left, rect.top - 10f, labelPaint)
 
-    val safeName = customer.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "musteri" }
-    val outFile = File(context.cacheDir, "aydeniz_${safeName}.jpg")
-    FileOutputStream(outFile).use { fos -> bmp.compress(Bitmap.CompressFormat.JPEG, 92, fos) }
-    bmp.recycle()
-    return outFile
+    val t = 10f
+    canvas.drawRect(rect.left, rect.top, rect.right, rect.top + t, framePaint)
+    canvas.drawRect(rect.left, rect.top, rect.left + t, rect.bottom, framePaint)
+    canvas.drawRect(rect.right - t, rect.top, rect.right, rect.bottom, framePaint)
+
+    val gaps = mergeGaps(collectBottomThresholdGaps(poz.root))
+    var cursor = rect.left
+    for (g in gaps) {
+        val gs = rect.left + g.startRatio * rect.width()
+        val ge = rect.left + g.endRatio * rect.width()
+        if (gs > cursor) canvas.drawRect(cursor, rect.bottom - t, gs, rect.bottom, framePaint)
+        canvas.drawLine(gs, rect.bottom - t / 2f, ge, rect.bottom - t / 2f, gapPaint)
+        cursor = ge
+    }
+    if (cursor < rect.right) canvas.drawRect(cursor, rect.bottom - t, rect.right, rect.bottom, framePaint)
+
+    val inner = RectF(rect.left + t, rect.top + t, rect.right - t, rect.bottom - t)
+    fun drawNode(node: CellNode, r: RectF) {
+        if (node.children.isNotEmpty()) {
+            if (node.splitAxis == "H") {
+                val total = node.children.sumOf { it.heightMm.coerceAtLeast(1) }.toFloat()
+                var y = r.top
+                node.children.forEachIndexed { i, ch ->
+                    val h = r.height() * (ch.heightMm.coerceAtLeast(1) / total)
+                    val childRect = RectF(r.left, y, r.right, (y + h).coerceAtMost(r.bottom))
+                    drawNode(ch, childRect)
+                    if (i < node.children.lastIndex) {
+                        canvas.drawRect(r.left, childRect.bottom - 3f, r.right, childRect.bottom + 3f, framePaint)
+                    }
+                    y += h
+                }
+            } else {
+                val total = node.children.sumOf { it.widthMm.coerceAtLeast(1) }.toFloat()
+                var x = r.left
+                node.children.forEachIndexed { i, ch ->
+                    val w = r.width() * (ch.widthMm.coerceAtLeast(1) / total)
+                    val childRect = RectF(x, r.top, (x + w).coerceAtMost(r.right), r.bottom)
+                    drawNode(ch, childRect)
+                    if (i < node.children.lastIndex) {
+                        canvas.drawRect(childRect.right - 3f, r.top, childRect.right + 3f, r.bottom, framePaint)
+                    }
+                    x += w
+                }
+            }
+        } else {
+            canvas.drawRect(r, glassPaint)
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.parseColor("#475569")
+                style = Paint.Style.STROKE
+                strokeWidth = 2f
+            }
+            canvas.drawRect(r, borderPaint)
+            node.content?.let { c ->
+                val leafStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = if (c.type == CellContent.DOOR) android.graphics.Color.parseColor("#5D2E14") else android.graphics.Color.parseColor("#1E3A5F")
+                    style = Paint.Style.STROKE
+                    strokeWidth = 5f
+                }
+                canvas.drawRect(r.left + 6f, r.top + 6f, r.right - 6f, r.bottom - 6f, leafStroke)
+            }
+            val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.parseColor("#0F172A")
+                textSize = 13f
+            }
+            canvas.drawText("${node.widthMm}×${node.heightMm}", r.left + 10f, r.centerY(), tagPaint)
+        }
+    }
+    drawNode(poz.root, inner)
 }
 
-private fun exportPdfCacheFile(context: Context, customer: String, pozlar: List<PozItem>, r: ProjectReport): File {
-    val pdf = PdfDocument()
-    val pageWidth = 595
-    val pageHeight = 842
-    val margin = 36f
-    val lineH = 20f
-
-    val lines = buildReportLines(customer, pozlar, r)
-    var pageIdx = 1
-    var page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIdx).create())
-    var canvas = page.canvas
-
-    val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.parseColor("#16324F")
-        textSize = 18f
-        typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
-    }
-    val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = android.graphics.Color.parseColor("#0F172A")
-        textSize = 11f
-    }
-
-    canvas.drawText(lines.first(), margin, 56f, titlePaint)
-    var y = 90f
-    for (line in lines.drop(1)) {
-        if (y > pageHeight - 48f) {
-            pdf.finishPage(page)
-            pageIdx += 1
-            page = pdf.startPage(PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIdx).create())
-            canvas = page.canvas
-            y = 56f
-        }
-        canvas.drawText(line.take(96), margin, y, textPaint)
-        y += lineH
-    }
-    pdf.finishPage(page)
-
+private fun exportReportCacheFile(
+    context: Context,
+    customer: String,
+    pozlar: List<PozItem>,
+    r: ProjectReport,
+    format: ExportFormat
+): File {
     val safeName = customer.replace(Regex("[^a-zA-Z0-9_-]"), "_").ifEmpty { "musteri" }
-    val outFile = File(context.cacheDir, "aydeniz_${safeName}.pdf")
-    FileOutputStream(outFile).use { fos -> pdf.writeTo(fos) }
-    pdf.close()
-    return outFile
+    val outFile = File(context.cacheDir, "aydeniz_${safeName}.${format.ext}")
+    val lines = buildReportLines(customer, pozlar, r)
+
+    return when (format) {
+        ExportFormat.JPG -> {
+            val width = 1080
+            val pozBoxH = 260
+            val height = (140 + pozlar.size * (pozBoxH + 56) + lines.size * 32).coerceAtLeast(900)
+            val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+            val canvas = AndroidCanvas(bmp)
+            canvas.drawColor(android.graphics.Color.parseColor("#F8FAFC"))
+
+            canvas.drawRect(0f, 0f, width.toFloat(), 96f, Paint().apply { color = android.graphics.Color.parseColor("#16324F") })
+            canvas.drawText("Aydeniz Metal — Poz Çizimi & Kesim Raporu", 36f, 60f, Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                textSize = 34f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            })
+
+            var y = 148f
+            pozlar.forEach { poz ->
+                val aspect = (poz.widthMm.toFloat() / poz.heightMm.toFloat()).coerceIn(0.6f, 2.4f)
+                val drawW = (pozBoxH * aspect).coerceAtMost(width - 72f)
+                drawPozDiagramOnCanvas(canvas, poz, RectF(36f, y, 36f + drawW, y + pozBoxH))
+                y += pozBoxH + 56f
+            }
+
+            val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.parseColor("#0F172A")
+                textSize = 24f
+            }
+            lines.forEach { line ->
+                canvas.drawText(line.take(86), 36f, y, bodyPaint)
+                y += 32f
+            }
+
+            FileOutputStream(outFile).use { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }
+            bmp.recycle()
+            outFile
+        }
+        ExportFormat.PDF -> {
+            val pdf = PdfDocument()
+            val pageW = 595
+            val pageH = 842
+            val margin = 36f
+            var pageIdx = 1
+            var page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageIdx).create())
+            var canvas = page.canvas
+
+            val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.parseColor("#16324F")
+                textSize = 17f
+                typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
+            }
+            val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.parseColor("#0F172A")
+                textSize = 10.5f
+            }
+
+            canvas.drawText("Aydeniz Metal — Poz Çizimi & Kesim Raporu", margin, 52f, titlePaint)
+            var y = 92f
+            pozlar.forEach { poz ->
+                val boxH = 165f
+                if (y + boxH > pageH - 40f) {
+                    pdf.finishPage(page)
+                    pageIdx += 1
+                    page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageIdx).create())
+                    canvas = page.canvas
+                    y = 68f
+                }
+                val aspect = (poz.widthMm.toFloat() / poz.heightMm.toFloat()).coerceIn(0.6f, 2.5f)
+                val drawW = (boxH * aspect).coerceAtMost(pageW - margin * 2f)
+                drawPozDiagramOnCanvas(canvas, poz, RectF(margin, y, margin + drawW, y + boxH))
+                y += boxH + 34f
+            }
+
+            for (line in lines) {
+                if (y > pageH - 40f) {
+                    pdf.finishPage(page)
+                    pageIdx += 1
+                    page = pdf.startPage(PdfDocument.PageInfo.Builder(pageW, pageH, pageIdx).create())
+                    canvas = page.canvas
+                    y = 54f
+                }
+                canvas.drawText(line.take(96), margin, y, bodyPaint)
+                y += 18f
+            }
+
+            pdf.finishPage(page)
+            FileOutputStream(outFile).use { pdf.writeTo(it) }
+            pdf.close()
+            outFile
+        }
+    }
 }
 
 private fun saveFileToDownloads(context: Context, sourceFile: File, mimeType: String) {
@@ -865,9 +959,8 @@ private fun saveFileToDownloads(context: Context, sourceFile: File, mimeType: St
         val resolver = context.contentResolver
         val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
             ?: throw IllegalStateException("Downloads kaydı oluşturulamadı")
-        resolver.openOutputStream(uri)?.use { out ->
-            sourceFile.inputStream().use { it.copyTo(out) }
-        } ?: throw IllegalStateException("Dosya yazılamadı")
+        resolver.openOutputStream(uri)?.use { out -> sourceFile.inputStream().use { it.copyTo(out) } }
+            ?: throw IllegalStateException("Dosya yazılamadı")
         values.clear()
         values.put(MediaStore.Downloads.IS_PENDING, 0)
         resolver.update(uri, values, null, null)
@@ -898,9 +991,7 @@ private fun OuterFrame3D(
     Box(modifier = modifier) {
         Canvas(modifier = Modifier.fillMaxSize()) {
             val frameT = 9.dp.toPx()
-            val frameBrush = Brush.linearGradient(
-                listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0F172A))
-            )
+            val frameBrush = Brush.linearGradient(listOf(Color(0xFF475569), Color(0xFF1E293B), Color(0xFF0F172A)))
             drawRect(frameBrush, Offset.Zero, Size(size.width, frameT))
             drawRect(frameBrush, Offset.Zero, Size(frameT, size.height))
             drawRect(frameBrush, Offset(size.width - frameT, 0f), Size(frameT, size.height))
@@ -911,9 +1002,7 @@ private fun OuterFrame3D(
             for (gap in merged) {
                 val gStart = (gap.startRatio * size.width).coerceIn(0f, size.width)
                 val gEnd = (gap.endRatio * size.width).coerceIn(gStart, size.width)
-                if (gStart > cursor) {
-                    drawRect(frameBrush, Offset(cursor, size.height - frameT), Size(gStart - cursor, frameT))
-                }
+                if (gStart > cursor) drawRect(frameBrush, Offset(cursor, size.height - frameT), Size(gStart - cursor, frameT))
                 if (gEnd > gStart) {
                     drawLine(
                         color = Color(0xFFDC2626),
@@ -925,9 +1014,7 @@ private fun OuterFrame3D(
                 }
                 cursor = gEnd
             }
-            if (cursor < size.width) {
-                drawRect(frameBrush, Offset(cursor, size.height - frameT), Size(size.width - cursor, frameT))
-            }
+            if (cursor < size.width) drawRect(frameBrush, Offset(cursor, size.height - frameT), Size(size.width - cursor, frameT))
         }
         Box(modifier = Modifier.fillMaxSize().padding(9.dp), content = content)
     }
@@ -956,18 +1043,12 @@ private fun collectBottomThresholdGaps(
 ): List<ThresholdGap> {
     if (node.children.isEmpty()) {
         val c = node.content
-        return if (isBottomEdge && c != null && c.type == CellContent.DOOR && !c.hasThreshold) {
-            listOf(ThresholdGap(x0, x1))
-        } else {
-            emptyList()
-        }
+        return if (isBottomEdge && c != null && c.type == CellContent.DOOR && !c.hasThreshold) listOf(ThresholdGap(x0, x1)) else emptyList()
     }
     val out = mutableListOf<ThresholdGap>()
     if (node.splitAxis == "H") {
         node.children.forEachIndexed { idx, ch ->
-            if (isBottomEdge && idx == node.children.lastIndex) {
-                out += collectBottomThresholdGaps(ch, x0, x1, true)
-            }
+            if (isBottomEdge && idx == node.children.lastIndex) out += collectBottomThresholdGaps(ch, x0, x1, true)
         }
     } else {
         val totalW = node.children.sumOf { it.widthMm.coerceAtLeast(1) }.toFloat()
@@ -984,6 +1065,7 @@ private fun collectBottomThresholdGaps(
 private fun buildShareText(customer: String, pozlar: List<PozItem>, r: ProjectReport): String = buildString {
     appendLine("AYDENİZ METAL - KESİM LİSTESİ")
     appendLine("Müşteri: $customer | Poz Sayısı: ${pozlar.size}")
+    pozlar.forEach { appendLine("• ${it.title}: ${it.widthMm}×${it.heightMm} mm (${it.profileSeries})") }
     appendLine("Kasa: ${"%.2f".format(r.kasaMeters)} m (${r.kasaBars.size} boy)")
     appendLine("Kayıt: ${"%.2f".format(r.kayitMeters)} m (${r.kayitBars.size} boy)")
     appendLine("Kapı/Kanat: ${"%.2f".format(r.kanatMeters)} m (${r.kanatBars.size} boy)")
@@ -1043,16 +1125,10 @@ private fun ProfileTree3D(
 ) {
     val isSel = node.id == selectedId
     val isDrop = node.id == dropTargetId && node.children.isEmpty()
-    val kayitBrushH = if (series == "C60") {
-        Brush.verticalGradient(listOf(Color(0xFF64748B), Color(0xFF1E293B), Color(0xFF0F172A)))
-    } else {
-        Brush.verticalGradient(listOf(Color(0xFF94A3B8), Color(0xFF334155), Color(0xFF0F172A)))
-    }
-    val kayitBrushV = if (series == "C60") {
-        Brush.horizontalGradient(listOf(Color(0xFF64748B), Color(0xFF1E293B), Color(0xFF0F172A)))
-    } else {
-        Brush.horizontalGradient(listOf(Color(0xFF94A3B8), Color(0xFF334155), Color(0xFF0F172A)))
-    }
+    val kayitBrushH = if (series == "C60") Brush.verticalGradient(listOf(Color(0xFF64748B), Color(0xFF1E293B), Color(0xFF0F172A)))
+    else Brush.verticalGradient(listOf(Color(0xFF94A3B8), Color(0xFF334155), Color(0xFF0F172A)))
+    val kayitBrushV = if (series == "C60") Brush.horizontalGradient(listOf(Color(0xFF64748B), Color(0xFF1E293B), Color(0xFF0F172A)))
+    else Brush.horizontalGradient(listOf(Color(0xFF94A3B8), Color(0xFF334155), Color(0xFF0F172A)))
 
     if (node.children.isNotEmpty()) {
         if (node.splitAxis == "H") {
@@ -1062,9 +1138,7 @@ private fun ProfileTree3D(
                     Box(modifier = Modifier.weight((ch.heightMm.coerceAtLeast(1) / totalH).coerceAtLeast(0.05f)).fillMaxWidth()) {
                         ProfileTree3D(ch, series, selectedId, dropTargetId, onSelect, onEdit)
                     }
-                    if (idx < node.children.lastIndex) {
-                        Box(modifier = Modifier.fillMaxWidth().height(9.dp).background(kayitBrushH))
-                    }
+                    if (idx < node.children.lastIndex) Box(modifier = Modifier.fillMaxWidth().height(9.dp).background(kayitBrushH))
                 }
             }
         } else {
@@ -1074,9 +1148,7 @@ private fun ProfileTree3D(
                     Box(modifier = Modifier.weight((ch.widthMm.coerceAtLeast(1) / totalW).coerceAtLeast(0.05f)).fillMaxHeight()) {
                         ProfileTree3D(ch, series, selectedId, dropTargetId, onSelect, onEdit)
                     }
-                    if (idx < node.children.lastIndex) {
-                        Box(modifier = Modifier.width(9.dp).fillMaxHeight().background(kayitBrushV))
-                    }
+                    if (idx < node.children.lastIndex) Box(modifier = Modifier.width(9.dp).fillMaxHeight().background(kayitBrushV))
                 }
             }
         }
@@ -1092,9 +1164,7 @@ private fun ProfileTree3D(
                         else -> Color(0xFF64748B)
                     }
                 )
-                .pointerInput(node.id) {
-                    detectTapGestures(onTap = { onSelect(node) }, onLongPress = { onEdit(node) })
-                }
+                .pointerInput(node.id) { detectTapGestures(onTap = { onSelect(node) }, onLongPress = { onEdit(node) }) }
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawAluminumGlass(size)
@@ -1283,9 +1353,7 @@ private fun resizeTree(node: CellNode, newW: Int, newH: Int): CellNode {
 
 private fun mergeParentSplit(node: CellNode, targetId: String): CellNode {
     if (node.children.isEmpty()) return node
-    if (node.children.any { it.id == targetId }) {
-        return CellNode(id = node.id, widthMm = node.widthMm, heightMm = node.heightMm)
-    }
+    if (node.children.any { it.id == targetId }) return CellNode(id = node.id, widthMm = node.widthMm, heightMm = node.heightMm)
     return node.copy(children = node.children.map { mergeParentSplit(it, targetId) })
 }
 
