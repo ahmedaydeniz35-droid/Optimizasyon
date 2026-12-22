@@ -2,6 +2,7 @@ package com.aydenizmetal.kesim
 
 import android.content.ClipData
 import android.content.ClipboardManager
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
@@ -9,7 +10,10 @@ import android.graphics.Canvas as AndroidCanvas
 import android.graphics.Paint
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
+import android.os.Build
 import android.os.Bundle
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.Canvas
@@ -30,12 +34,14 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Merge
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.Redo
 import androidx.compose.material.icons.filled.Save
+import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.SyncAlt
 import androidx.compose.material.icons.filled.Undo
 import androidx.compose.material3.*
@@ -632,30 +638,60 @@ private fun EditorScreen(
                                     Button(
                                         onClick = {
                                             runCatching {
-                                                val file = exportJpegFile(context, project.customerName, pozlar, report)
-                                                shareExportedFile(context, file, "image/jpeg")
-                                                statusNote = "JPEG hazırlandı"
-                                            }.onFailure { statusNote = "JPEG hatası: ${it.message}" }
+                                                val cacheFile = exportJpegCacheFile(context, project.customerName, pozlar, report)
+                                                saveFileToDownloads(context, cacheFile, "image/jpeg")
+                                                statusNote = "JPG indirildi (Downloads/AydenizMetal)"
+                                            }.onFailure { statusNote = "JPG indirme hatası: ${it.message}" }
                                         },
                                         modifier = Modifier.weight(1f)
                                     ) {
-                                        Icon(Icons.Default.Image, null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("JPEG Gönder")
+                                        Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("JPG İndir", fontSize = 12.sp)
+                                    }
+                                    FilledTonalButton(
+                                        onClick = {
+                                            runCatching {
+                                                val cacheFile = exportJpegCacheFile(context, project.customerName, pozlar, report)
+                                                shareExportedFile(context, cacheFile, "image/jpeg")
+                                                statusNote = "JPG paylaşım açıldı"
+                                            }.onFailure { statusNote = "JPG gönderme hatası: ${it.message}" }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.Share, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("JPG Gönder", fontSize = 12.sp)
+                                    }
+                                }
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    OutlinedButton(
+                                        onClick = {
+                                            runCatching {
+                                                val cacheFile = exportPdfCacheFile(context, project.customerName, pozlar, report)
+                                                saveFileToDownloads(context, cacheFile, "application/pdf")
+                                                statusNote = "PDF indirildi (Downloads/AydenizMetal)"
+                                            }.onFailure { statusNote = "PDF indirme hatası: ${it.message}" }
+                                        },
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(Icons.Default.Download, null, modifier = Modifier.size(16.dp))
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("PDF İndir", fontSize = 12.sp)
                                     }
                                     OutlinedButton(
                                         onClick = {
                                             runCatching {
-                                                val file = exportPdfFile(context, project.customerName, pozlar, report)
-                                                shareExportedFile(context, file, "application/pdf")
-                                                statusNote = "PDF hazırlandı"
-                                            }.onFailure { statusNote = "PDF hatası: ${it.message}" }
+                                                val cacheFile = exportPdfCacheFile(context, project.customerName, pozlar, report)
+                                                shareExportedFile(context, cacheFile, "application/pdf")
+                                                statusNote = "PDF paylaşım açıldı"
+                                            }.onFailure { statusNote = "PDF gönderme hatası: ${it.message}" }
                                         },
                                         modifier = Modifier.weight(1f)
                                     ) {
                                         Icon(Icons.Default.PictureAsPdf, null, modifier = Modifier.size(16.dp))
-                                        Spacer(Modifier.width(6.dp))
-                                        Text("PDF Gönder")
+                                        Spacer(Modifier.width(4.dp))
+                                        Text("PDF Gönder", fontSize = 12.sp)
                                     }
                                 }
                                 Text("Kasa: ${"%.2f".format(report.kasaMeters)} m")
@@ -738,7 +774,7 @@ private fun buildReportLines(customer: String, pozlar: List<PozItem>, r: Project
     r.kanatBars.forEach { b -> add("Kanat Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
 }
 
-private fun exportJpegFile(context: Context, customer: String, pozlar: List<PozItem>, r: ProjectReport): File {
+private fun exportJpegCacheFile(context: Context, customer: String, pozlar: List<PozItem>, r: ProjectReport): File {
     val lines = buildReportLines(customer, pozlar, r)
     val width = 1080
     val lineHeight = 36
@@ -747,9 +783,7 @@ private fun exportJpegFile(context: Context, customer: String, pozlar: List<PozI
     val canvas = AndroidCanvas(bmp)
     canvas.drawColor(android.graphics.Color.parseColor("#F8FAFC"))
 
-    val headerPaint = Paint().apply {
-        color = android.graphics.Color.parseColor("#16324F")
-    }
+    val headerPaint = Paint().apply { color = android.graphics.Color.parseColor("#16324F") }
     canvas.drawRect(0f, 0f, width.toFloat(), 96f, headerPaint)
 
     val titlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -776,7 +810,7 @@ private fun exportJpegFile(context: Context, customer: String, pozlar: List<PozI
     return outFile
 }
 
-private fun exportPdfFile(context: Context, customer: String, pozlar: List<PozItem>, r: ProjectReport): File {
+private fun exportPdfCacheFile(context: Context, customer: String, pozlar: List<PozItem>, r: ProjectReport): File {
     val pdf = PdfDocument()
     val pageWidth = 595
     val pageHeight = 842
@@ -818,6 +852,31 @@ private fun exportPdfFile(context: Context, customer: String, pozlar: List<PozIt
     FileOutputStream(outFile).use { fos -> pdf.writeTo(fos) }
     pdf.close()
     return outFile
+}
+
+private fun saveFileToDownloads(context: Context, sourceFile: File, mimeType: String) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+        val values = ContentValues().apply {
+            put(MediaStore.Downloads.DISPLAY_NAME, sourceFile.name)
+            put(MediaStore.Downloads.MIME_TYPE, mimeType)
+            put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/AydenizMetal")
+            put(MediaStore.Downloads.IS_PENDING, 1)
+        }
+        val resolver = context.contentResolver
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+            ?: throw IllegalStateException("Downloads kaydı oluşturulamadı")
+        resolver.openOutputStream(uri)?.use { out ->
+            sourceFile.inputStream().use { it.copyTo(out) }
+        } ?: throw IllegalStateException("Dosya yazılamadı")
+        values.clear()
+        values.put(MediaStore.Downloads.IS_PENDING, 0)
+        resolver.update(uri, values, null, null)
+    } else {
+        @Suppress("DEPRECATION")
+        val dir = File(Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS), "AydenizMetal")
+        dir.mkdirs()
+        sourceFile.copyTo(File(dir, sourceFile.name), overwrite = true)
+    }
 }
 
 private fun shareExportedFile(context: Context, file: File, mimeType: String) {
