@@ -116,6 +116,34 @@ private enum class ProfileColor(
     }
 }
 
+private data class SeriesSpec(
+    val name: String,
+    val citaThicknessMm: Double,
+    val doubleRowCita: Boolean,
+    val edgeDeductionMm: Int,
+    val doorBottomBrushMm: Double,
+    val kayitDeductionMm: Int
+)
+
+private fun getSeriesSpec(series: String): SeriesSpec = when (series) {
+    "C60" -> SeriesSpec(
+        name = "C60",
+        citaThicknessMm = 1.3,
+        doubleRowCita = true,
+        edgeDeductionMm = 5,
+        doorBottomBrushMm = 20.0 + 1.3,
+        kayitDeductionMm = 5
+    )
+    else -> SeriesSpec(
+        name = "Aldoks",
+        citaThicknessMm = 1.3,
+        doubleRowCita = false,
+        edgeDeductionMm = 5,
+        doorBottomBrushMm = 20.0 + 1.3,
+        kayitDeductionMm = 0
+    )
+}
+
 private data class SashOrDoor(
     val type: CellContent,
     val arrowDir: ArrowDir = ArrowDir.LEFT,
@@ -155,6 +183,7 @@ private data class ProjectReport(
     val kasaMeters: Double,
     val kayitMeters: Double,
     val kanatMeters: Double,
+    val biniMeters: Double,
     val citaMeters: Double,
     val camAreaM2: Double,
     val esikDusulenMeters: Double,
@@ -162,6 +191,7 @@ private data class ProjectReport(
     val kasaBars: List<StockBarPlan>,
     val kayitBars: List<StockBarPlan>,
     val kanatBars: List<StockBarPlan>,
+    val biniBars: List<StockBarPlan>,
     val citaBars: List<StockBarPlan>
 )
 
@@ -204,7 +234,7 @@ private fun AydenizApp() {
                     title = "Poz 1",
                     widthMm = 3200,
                     heightMm = 2700,
-                    profileSeries = "Aldoks",
+                    profileSeries = "C60",
                     profileColor = ProfileColor.METALLIC_GRAY,
                     root = CellNode("root", 3200, 2700)
                 )
@@ -774,6 +804,7 @@ private fun EditorScreen(
                                 Text("Kasa: ${"%.2f".format(report.kasaMeters)} m")
                                 Text("Kayıt: ${"%.2f".format(report.kayitMeters)} m")
                                 Text("Kapı / Kanat: ${"%.2f".format(report.kanatMeters)} m")
+                                Text("Kasa İçi Bini: ${"%.2f".format(report.biniMeters)} m")
                                 Text("Cam Çıtası: ${"%.2f".format(report.citaMeters)} m")
                                 Text("Cam Alanı: ${"%.2f".format(report.camAreaM2)} m²")
                                 Text("Düşülen Eşik: ${"%.2f".format(report.esikDusulenMeters)} m (${report.esikSilinenAdet} kapı)")
@@ -783,6 +814,7 @@ private fun EditorScreen(
                     item { BarPlanCard("Kasa Optimizasyonu (6000 mm)", report.kasaBars) }
                     item { BarPlanCard("Kayıt Optimizasyonu (6000 mm)", report.kayitBars) }
                     item { BarPlanCard("Kanat Optimizasyonu (6000 mm)", report.kanatBars) }
+                    item { BarPlanCard("Kasa İçi Bini Optimizasyonu (6000 mm)", report.biniBars) }
                     item { BarPlanCard("Cam Çıtası Optimizasyonu (6000 mm)", report.citaBars) }
                 }
             }
@@ -884,12 +916,14 @@ private fun OpeningIconButton(
 private fun buildReportLines(customer: String, pozlar: List<PozItem>, r: ProjectReport): List<String> = buildList {
     add("Müşteri: $customer   |   Poz Sayısı: ${pozlar.size}")
     add("Kasa: ${"%.2f".format(r.kasaMeters)} m (${r.kasaBars.size} boy)  |  Kayıt: ${"%.2f".format(r.kayitMeters)} m (${r.kayitBars.size} boy)")
-    add("Kanat: ${"%.2f".format(r.kanatMeters)} m (${r.kanatBars.size} boy)  |  Çıta: ${"%.2f".format(r.citaMeters)} m (${r.citaBars.size} boy)")
-    add("Cam: ${"%.2f".format(r.camAreaM2)} m²  |  Düşülen Eşik: ${"%.2f".format(r.esikDusulenMeters)} m (${r.esikSilinenAdet} kapı)")
+    add("Kanat: ${"%.2f".format(r.kanatMeters)} m (${r.kanatBars.size} boy)  |  Bini: ${"%.2f".format(r.biniMeters)} m (${r.biniBars.size} boy)")
+    add("Çıta: ${"%.2f".format(r.citaMeters)} m (${r.citaBars.size} boy)  |  Cam: ${"%.2f".format(r.camAreaM2)} m²")
+    add("Düşülen Eşik: ${"%.2f".format(r.esikDusulenMeters)} m (${r.esikSilinenAdet} kapı)")
     add(" ")
     r.kasaBars.forEach { b -> add("Kasa Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
     r.kayitBars.forEach { b -> add("Kayıt Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
     r.kanatBars.forEach { b -> add("Kanat Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
+    r.biniBars.forEach { b -> add("Bini Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
     r.citaBars.forEach { b -> add("Çıta Boy ${b.barIndex}: ${b.pieces.joinToString(" + ") { "${it.label}(${it.lengthMm})" }} | Fire ${b.wasteMm}") }
 }
 
@@ -1243,6 +1277,7 @@ private fun buildShareText(customer: String, pozlar: List<PozItem>, r: ProjectRe
     appendLine("Kasa: ${"%.2f".format(r.kasaMeters)} m (${r.kasaBars.size} boy)")
     appendLine("Kayıt: ${"%.2f".format(r.kayitMeters)} m (${r.kayitBars.size} boy)")
     appendLine("Kapı/Kanat: ${"%.2f".format(r.kanatMeters)} m (${r.kanatBars.size} boy)")
+    appendLine("Kasa İçi Bini: ${"%.2f".format(r.biniMeters)} m (${r.biniBars.size} boy)")
     appendLine("Cam Çıtası: ${"%.2f".format(r.citaMeters)} m (${r.citaBars.size} boy)")
     appendLine("Cam: ${"%.2f".format(r.camAreaM2)} m² | Düşülen Eşik: ${"%.2f".format(r.esikDusulenMeters)} m")
 }
@@ -1593,36 +1628,67 @@ private fun computeReport(pozlar: List<PozItem>, stockMm: Int): ProjectReport {
     val kasa = mutableListOf<CutPiece>()
     val kayit = mutableListOf<CutPiece>()
     val kanat = mutableListOf<CutPiece>()
+    val bini = mutableListOf<CutPiece>()
     val cita = mutableListOf<CutPiece>()
     var esikDusulenMm = 0
     var esikSilinenAdet = 0
     var camAreaMm2 = 0.0
 
     pozlar.forEach { poz ->
+        val spec = getSeriesSpec(poz.profileSeries)
+        val citaRows = if (spec.doubleRowCita) 2 else 1
+        val verticalCitaDeduct = if (spec.doubleRowCita) (spec.citaThicknessMm * 2.0) else 0.0
+        val doorBrushInt = spec.doorBottomBrushMm.roundToInt()
         var pozEsikMm = 0
+
+        fun addCitaForRect(labelPrefix: String, wMm: Int, hMm: Int) {
+            val vertLen = (hMm - verticalCitaDeduct).roundToInt().coerceAtLeast(0)
+            repeat(citaRows) {
+                cita += CutPiece("$labelPrefix-ÇıtaG", wMm)
+                cita += CutPiece("$labelPrefix-ÇıtaG", wMm)
+                cita += CutPiece("$labelPrefix-ÇıtaY", vertLen)
+                cita += CutPiece("$labelPrefix-ÇıtaY", vertLen)
+            }
+        }
+
         fun walk(n: CellNode) {
             if (n.children.isNotEmpty()) {
                 repeat(n.children.size - 1) {
-                    val len = if (n.splitAxis == "H") n.widthMm else n.heightMm
-                    kayit += CutPiece("${poz.title}-Kayıt", len)
+                    val rawLen = if (n.splitAxis == "H") n.widthMm else n.heightMm
+                    val netLen = (rawLen - spec.kayitDeductionMm).coerceAtLeast(0)
+                    kayit += CutPiece("${poz.title}-Kayıt", netLen)
                 }
                 n.children.forEach { walk(it) }
             } else {
                 camAreaMm2 += n.widthMm.toDouble() * n.heightMm.toDouble()
-                cita += CutPiece("${poz.title}-ÇıtaG", n.widthMm)
-                cita += CutPiece("${poz.title}-ÇıtaG", n.widthMm)
-                cita += CutPiece("${poz.title}-ÇıtaY", n.heightMm)
-                cita += CutPiece("${poz.title}-ÇıtaY", n.heightMm)
                 val c = n.content
                 if (c != null) {
-                    kanat += CutPiece("${poz.title}-KanatY", n.heightMm)
-                    kanat += CutPiece("${poz.title}-KanatY", n.heightMm)
-                    kanat += CutPiece("${poz.title}-KanatG", n.widthMm)
-                    kanat += CutPiece("${poz.title}-KanatG", n.widthMm)
-                    if (c.type == CellContent.DOOR && !c.hasThreshold) {
+                    val isDoor = c.type == CellContent.DOOR
+                    val leafW = (n.widthMm - spec.edgeDeductionMm * 2).coerceAtLeast(0)
+                    val leafH = (n.heightMm - spec.edgeDeductionMm - if (isDoor) doorBrushInt else spec.edgeDeductionMm).coerceAtLeast(0)
+
+                    kanat += CutPiece("${poz.title}-KanatY", leafH)
+                    kanat += CutPiece("${poz.title}-KanatY", leafH)
+                    kanat += CutPiece("${poz.title}-KanatG", leafW)
+                    kanat += CutPiece("${poz.title}-KanatG", leafW)
+
+                    // Kasa içi bini profili: eşiksiz kapıda 3 kenar, eşikli ise 4 kenar
+                    bini += CutPiece("${poz.title}-BiniY", n.heightMm)
+                    bini += CutPiece("${poz.title}-BiniY", n.heightMm)
+                    bini += CutPiece("${poz.title}-BiniÜ", n.widthMm)
+                    if (!isDoor || c.hasThreshold) {
+                        bini += CutPiece("${poz.title}-BiniA", n.widthMm)
+                    }
+
+                    // Kapı/kanat gözlerinde kasada çıta yok; çıta kanat/kapı içinden hesaplanır
+                    addCitaForRect("${poz.title}-Kanat", leafW, leafH)
+
+                    if (isDoor && !c.hasThreshold) {
                         pozEsikMm += n.widthMm
                         esikSilinenAdet += 1
                     }
+                } else {
+                    addCitaForRect("${poz.title}-Kasa", n.widthMm, n.heightMm)
                 }
             }
         }
@@ -1639,6 +1705,7 @@ private fun computeReport(pozlar: List<PozItem>, stockMm: Int): ProjectReport {
         kasaMeters = kasa.sumOf { it.lengthMm } / 1000.0,
         kayitMeters = kayit.sumOf { it.lengthMm } / 1000.0,
         kanatMeters = kanat.sumOf { it.lengthMm } / 1000.0,
+        biniMeters = bini.sumOf { it.lengthMm } / 1000.0,
         citaMeters = cita.sumOf { it.lengthMm } / 1000.0,
         camAreaM2 = camAreaMm2 / 1_000_000.0,
         esikDusulenMeters = esikDusulenMm / 1000.0,
@@ -1646,6 +1713,7 @@ private fun computeReport(pozlar: List<PozItem>, stockMm: Int): ProjectReport {
         kasaBars = packBars(kasa, stockMm),
         kayitBars = packBars(kayit, stockMm),
         kanatBars = packBars(kanat, stockMm),
+        biniBars = packBars(bini, stockMm),
         citaBars = packBars(cita, stockMm)
     )
 }
@@ -1708,7 +1776,7 @@ private fun loadProjects(context: Context): List<SavedProject> {
                         p.getString("title"),
                         p.getInt("widthMm"),
                         p.getInt("heightMm"),
-                        p.optString("profileSeries", "Aldoks"),
+                        p.optString("profileSeries", "C60"),
                         ProfileColor.fromName(p.optString("profileColor", ProfileColor.METALLIC_GRAY.name)),
                         jsonToNode(p.getJSONObject("root"))
                     )
