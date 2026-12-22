@@ -77,7 +77,7 @@ private data class CellNode(
     val id: String,
     val widthMm: Int,
     val heightMm: Int,
-    val splitAxis: String = "NONE", // "NONE", "V", "H"
+    val splitAxis: String = "NONE",
     val children: List<CellNode> = emptyList(),
     val content: SashOrDoor? = null
 )
@@ -501,7 +501,6 @@ private fun EditorScreen(
                         }
                     }
 
-                    // 3D Alüminyum Cephe Görünümü
                     item {
                         Surface(
                             shape = RoundedCornerShape(16.dp),
@@ -530,6 +529,7 @@ private fun EditorScreen(
                                     series = currentPoz.profileSeries,
                                     selectedId = selectedId,
                                     dropTargetId = dropTargetId,
+                                    isBottomEdge = true,
                                     onSelect = { selectedId = it.id },
                                     onEdit = {
                                         editingNode = it
@@ -541,7 +541,6 @@ private fun EditorScreen(
                         }
                     }
 
-                    // Seçili bölme aksiyonları
                     item {
                         val sel = selectedId?.let { findNode(currentPoz.root, it) }
                         if (sel != null) {
@@ -746,6 +745,7 @@ private fun ProfileTree3D(
     series: String,
     selectedId: String?,
     dropTargetId: String?,
+    isBottomEdge: Boolean = true,
     onSelect: (CellNode) -> Unit,
     onEdit: (CellNode) -> Unit
 ) {
@@ -767,8 +767,9 @@ private fun ProfileTree3D(
             val totalH = node.children.sumOf { it.heightMm.coerceAtLeast(1) }.toFloat()
             Column(modifier = Modifier.fillMaxSize()) {
                 node.children.forEachIndexed { idx, ch ->
+                    val childAtBottom = isBottomEdge && idx == node.children.lastIndex
                     Box(modifier = Modifier.weight((ch.heightMm.coerceAtLeast(1) / totalH).coerceAtLeast(0.05f)).fillMaxWidth()) {
-                        ProfileTree3D(ch, series, selectedId, dropTargetId, onSelect, onEdit)
+                        ProfileTree3D(ch, series, selectedId, dropTargetId, childAtBottom, onSelect, onEdit)
                     }
                     if (idx < node.children.lastIndex) {
                         Box(modifier = Modifier.fillMaxWidth().height(9.dp).background(kayitBrushH))
@@ -780,7 +781,7 @@ private fun ProfileTree3D(
             Row(modifier = Modifier.fillMaxSize()) {
                 node.children.forEachIndexed { idx, ch ->
                     Box(modifier = Modifier.weight((ch.widthMm.coerceAtLeast(1) / totalW).coerceAtLeast(0.05f)).fillMaxHeight()) {
-                        ProfileTree3D(ch, series, selectedId, dropTargetId, onSelect, onEdit)
+                        ProfileTree3D(ch, series, selectedId, dropTargetId, isBottomEdge, onSelect, onEdit)
                     }
                     if (idx < node.children.lastIndex) {
                         Box(modifier = Modifier.width(9.dp).fillMaxHeight().background(kayitBrushV))
@@ -789,6 +790,7 @@ private fun ProfileTree3D(
             }
         }
     } else {
+        val cutBottomFrame = isBottomEdge && node.content?.type == CellContent.DOOR && !node.content.hasThreshold
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -806,7 +808,7 @@ private fun ProfileTree3D(
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
                 drawAluminumGlass(size)
-                node.content?.let { drawRealisticDoorOrSash(it) }
+                node.content?.let { drawRealisticDoorOrSash(it, cutBottomFrame) }
             }
             Text(
                 "${node.widthMm}×${node.heightMm}",
@@ -849,7 +851,7 @@ private fun DrawScope.drawAluminumGlass(size: Size) {
     )
 }
 
-private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor) {
+private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor, cutBottomFrame: Boolean) {
     val pad = 7.dp.toPx()
     val w = size.width - pad * 2
     val h = size.height - pad * 2
@@ -859,9 +861,20 @@ private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor) {
     val outerColor = if (isDoor) Color(0xFF5D2E14) else Color(0xFF1E3A5F)
     val innerColor = if (isDoor) Color(0xFF8D4E2A) else Color(0xFF3B6691)
 
-    drawRect(outerColor, Offset(pad, pad), Size(w, h), style = Stroke(width = 7.dp.toPx()))
-    drawRect(innerColor, Offset(pad + 3.dp.toPx(), pad + 3.dp.toPx()), Size((w - 6.dp.toPx()).coerceAtLeast(0f), (h - 6.dp.toPx()).coerceAtLeast(0f)), style = Stroke(width = 2.dp.toPx()))
-    drawRect(Color.White.copy(alpha = 0.4f), Offset(pad + 1.5.dp.toPx(), pad + 1.5.dp.toPx()), Size((w - 3.dp.toPx()).coerceAtLeast(0f), (h - 3.dp.toPx()).coerceAtLeast(0f)), style = Stroke(width = 1f))
+    val strokeW = 7.dp.toPx()
+    drawLine(outerColor, Offset(pad, pad), Offset(pad + w, pad), strokeWidth = strokeW)
+    drawLine(outerColor, Offset(pad, pad), Offset(pad, pad + h), strokeWidth = strokeW)
+    drawLine(outerColor, Offset(pad + w, pad), Offset(pad + w, pad + h), strokeWidth = strokeW)
+    if (!(isDoor && (!content.hasThreshold || cutBottomFrame))) {
+        drawLine(outerColor, Offset(pad, pad + h), Offset(pad + w, pad + h), strokeWidth = strokeW)
+    }
+
+    drawRect(
+        innerColor,
+        Offset(pad + 3.dp.toPx(), pad + 3.dp.toPx()),
+        Size((w - 6.dp.toPx()).coerceAtLeast(0f), (h - 6.dp.toPx()).coerceAtLeast(0f)),
+        style = Stroke(width = 2.dp.toPx())
+    )
 
     val opensRight = content.arrowDir == ArrowDir.LEFT
     val hingeEdgeX = if (opensRight) pad else pad + w
@@ -876,7 +889,6 @@ private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor) {
     }
     drawPath(tri, color = outerColor.copy(alpha = 0.72f), style = Stroke(width = 1.8.dp.toPx(), pathEffect = dash))
 
-    // 3 menteşe
     val hingeW = 5.5.dp.toPx()
     val hingeH = 18.dp.toPx().coerceAtMost(h * 0.14f)
     listOf(0.16f, 0.50f, 0.84f).forEach { r ->
@@ -886,7 +898,6 @@ private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor) {
         drawLine(Color(0xFFCBD5E1), Offset(hx + hingeW * 0.5f, cy - hingeH / 2f + 2f), Offset(hx + hingeW * 0.5f, cy + hingeH / 2f - 2f), strokeWidth = 1.4.dp.toPx())
     }
 
-    // Rozetli kol + barel
     val plateW = 8.dp.toPx()
     val plateH = if (isDoor) 34.dp.toPx().coerceAtMost(h * 0.28f) else 22.dp.toPx().coerceAtMost(h * 0.2f)
     val plateTop = midY - plateH / 2f
@@ -904,13 +915,13 @@ private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor) {
         drawLine(Color(0xFF0F172A), Offset(handleEdgeX, lockY - 1.5.dp.toPx()), Offset(handleEdgeX, lockY + 2.dp.toPx()), strokeWidth = 1.2.dp.toPx())
     }
 
-    if (isDoor && !content.hasThreshold) {
+    if (isDoor && cutBottomFrame) {
         drawLine(
             color = Color(0xFFDC2626),
-            start = Offset(pad, size.height - 2.dp.toPx()),
-            end = Offset(pad + w, size.height - 2.dp.toPx()),
-            strokeWidth = 5.dp.toPx(),
-            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
+            start = Offset(pad, size.height - 1.dp.toPx()),
+            end = Offset(pad + w, size.height - 1.dp.toPx()),
+            strokeWidth = 3.dp.toPx(),
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(8f, 8f), 0f)
         )
     }
 }
