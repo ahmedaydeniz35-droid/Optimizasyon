@@ -22,7 +22,7 @@ jobs:
           ls -la
           ls -la app || true
           gradle projects
-          gradle :app:assembleDebug --stacktrace
+          gradle :app:assembleDebug
       - uses: actions/upload-artifact@v4
         if: always()
         with:
