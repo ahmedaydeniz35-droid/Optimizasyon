@@ -8,9 +8,11 @@ import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Canvas as AndroidCanvas
 import android.graphics.DashPathEffect
+import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path as AndroidPath
 import android.graphics.RectF
+import android.graphics.Shader
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.os.Build
@@ -676,6 +678,7 @@ private fun EditorScreen(
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             val ratio = (currentPoz.widthMm.toFloat() / currentPoz.heightMm.toFloat()).coerceIn(0.45f, 1.8f)
+                            val isDoubleCita = currentPoz.profileSeries == "C60"
                             OuterFrame3D(
                                 profileColor = currentPoz.profileColor,
                                 gaps = thresholdGaps,
@@ -689,6 +692,7 @@ private fun EditorScreen(
                                 ProfileTree3D(
                                     node = currentPoz.root,
                                     profileColor = currentPoz.profileColor,
+                                    isDoubleCita = isDoubleCita,
                                     selectedId = selectedId,
                                     dropTargetId = dropTargetId,
                                     onSelect = { selectedId = it.id },
@@ -928,14 +932,24 @@ private fun buildReportLines(customer: String, pozlar: List<PozItem>, r: Project
 }
 
 private fun drawPozDiagramOnCanvas(canvas: AndroidCanvas, poz: PozItem, rect: RectF) {
+    val isWood = poz.profileColor == ProfileColor.GOLDEN_OAK
+    val isDoubleCita = poz.profileSeries == "C60"
     val framePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = poz.profileColor.midHex.toInt()
         style = Paint.Style.FILL
+        if (!isWood) {
+            shader = LinearGradient(
+                rect.left, rect.top, rect.right, rect.bottom,
+                poz.profileColor.lightHex.toInt(),
+                poz.profileColor.darkHex.toInt(),
+                Shader.TileMode.CLAMP
+            )
+        }
     }
     val frameBorderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = poz.profileColor.darkHex.toInt()
         style = Paint.Style.STROKE
-        strokeWidth = 1.5f
+        strokeWidth = 1.6f
     }
     val glassPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = android.graphics.Color.parseColor("#DCE7F2")
@@ -950,7 +964,7 @@ private fun drawPozDiagramOnCanvas(canvas: AndroidCanvas, poz: PozItem, rect: Re
     val title = "${poz.title} (${poz.widthMm}×${poz.heightMm} mm • ${poz.profileSeries} • ${poz.profileColor.label})"
     canvas.drawText(title, rect.left, rect.top - 10f, labelPaint)
 
-    val t = 10f
+    val t = 11f
     canvas.drawRect(rect.left, rect.top, rect.right, rect.top + t, framePaint)
     canvas.drawRect(rect.left, rect.top, rect.left + t, rect.bottom, framePaint)
     canvas.drawRect(rect.right - t, rect.top, rect.right, rect.bottom, framePaint)
@@ -965,9 +979,42 @@ private fun drawPozDiagramOnCanvas(canvas: AndroidCanvas, poz: PozItem, rect: Re
     }
     if (cursor < rect.right) canvas.drawRect(cursor, rect.bottom - t, rect.right, rect.bottom, framePaint)
 
+    // 45° gönye çizgileri
+    canvas.drawLine(rect.left, rect.top, rect.left + t, rect.top + t, frameBorderPaint)
+    canvas.drawLine(rect.right, rect.top, rect.right - t, rect.top + t, frameBorderPaint)
+    if (gaps.none { it.startRatio <= 0.02f }) {
+        canvas.drawLine(rect.left, rect.bottom, rect.left + t, rect.bottom - t, frameBorderPaint)
+    }
+    if (gaps.none { it.endRatio >= 0.98f }) {
+        canvas.drawLine(rect.right, rect.bottom, rect.right - t, rect.bottom - t, frameBorderPaint)
+    }
+
+    // Ahşap damarı (Altın Meşe)
+    if (isWood) {
+        val grainPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = poz.profileColor.darkHex.toInt()
+            alpha = 65
+            strokeWidth = 1.2f
+        }
+        var gx = rect.left + 14f
+        while (gx < rect.right - 14f) {
+            canvas.drawLine(gx, rect.top + 1.5f, gx + 18f, rect.top + t - 1.5f, grainPaint)
+            gx += 28f
+        }
+    }
+
     canvas.drawRect(rect, frameBorderPaint)
 
     val inner = RectF(rect.left + t, rect.top + t, rect.right - t, rect.bottom - t)
+    // İç gölge
+    val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = android.graphics.Color.BLACK
+        alpha = 38
+        style = Paint.Style.STROKE
+        strokeWidth = 5f
+    }
+    canvas.drawRect(RectF(inner.left + 2f, inner.top + 2f, inner.right - 2f, inner.bottom - 2f), shadowPaint)
+
     fun drawNode(node: CellNode, r: RectF) {
         if (node.children.isNotEmpty()) {
             if (node.splitAxis == "H") {
@@ -978,7 +1025,9 @@ private fun drawPozDiagramOnCanvas(canvas: AndroidCanvas, poz: PozItem, rect: Re
                     val childRect = RectF(r.left, y, r.right, (y + h).coerceAtMost(r.bottom))
                     drawNode(ch, childRect)
                     if (i < node.children.lastIndex) {
-                        canvas.drawRect(r.left, childRect.bottom - 3f, r.right, childRect.bottom + 3f, framePaint)
+                        canvas.drawRect(r.left, childRect.bottom - 4f, r.right, childRect.bottom + 4f, framePaint)
+                        canvas.drawLine(r.left, childRect.bottom - 4f, r.right, childRect.bottom - 4f, frameBorderPaint)
+                        canvas.drawLine(r.left, childRect.bottom + 4f, r.right, childRect.bottom + 4f, frameBorderPaint)
                     }
                     y += h
                 }
@@ -990,29 +1039,54 @@ private fun drawPozDiagramOnCanvas(canvas: AndroidCanvas, poz: PozItem, rect: Re
                     val childRect = RectF(x, r.top, (x + w).coerceAtMost(r.right), r.bottom)
                     drawNode(ch, childRect)
                     if (i < node.children.lastIndex) {
-                        canvas.drawRect(childRect.right - 3f, r.top, childRect.right + 3f, r.bottom, framePaint)
+                        canvas.drawRect(childRect.right - 4f, r.top, childRect.right + 4f, r.bottom, framePaint)
+                        canvas.drawLine(childRect.right - 4f, r.top, childRect.right - 4f, r.bottom, frameBorderPaint)
+                        canvas.drawLine(childRect.right + 4f, r.top, childRect.right + 4f, r.bottom, frameBorderPaint)
                     }
                     x += w
                 }
             }
         } else {
             canvas.drawRect(r, glassPaint)
-            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                color = poz.profileColor.midHex.toInt()
-                style = Paint.Style.STROKE
-                strokeWidth = 1.8f
+            // Cam çapraz parlama
+            val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = android.graphics.Color.WHITE
+                alpha = 70
+                style = Paint.Style.FILL
             }
-            canvas.drawRect(r, borderPaint)
+            val sheen = AndroidPath().apply {
+                moveTo(r.left + r.width() * 0.08f, r.top)
+                lineTo(r.left + r.width() * 0.34f, r.top)
+                lineTo(r.left + r.width() * 0.14f, r.bottom)
+                lineTo(r.left, r.bottom)
+                close()
+            }
+            canvas.drawPath(sheen, sheenPaint)
+
+            // Fitil / çıta hattı (C60'ta çift sıra)
+            val gasketPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = poz.profileColor.darkHex.toInt()
+                alpha = 135
+                style = Paint.Style.STROKE
+                strokeWidth = 1.4f
+            }
+            canvas.drawRect(RectF(r.left + 2.5f, r.top + 2.5f, r.right - 2.5f, r.bottom - 2.5f), gasketPaint)
+            if (isDoubleCita && r.width() > 14f && r.height() > 14f) {
+                canvas.drawRect(RectF(r.left + 5.5f, r.top + 5.5f, r.right - 5.5f, r.bottom - 5.5f), gasketPaint)
+            }
+
             node.content?.let { c ->
                 val leafStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                     color = poz.profileColor.darkHex.toInt()
                     style = Paint.Style.STROKE
-                    strokeWidth = if (c.type == CellContent.DOOR) 6f else 4f
+                    strokeWidth = if (c.type == CellContent.DOOR) 6f else 4.2f
                 }
-                val pad = 6f
+                val pad = 7f
                 val lr = RectF(r.left + pad, r.top + pad, r.right - pad, r.bottom - pad)
                 if (lr.width() > 8f && lr.height() > 8f) {
                     canvas.drawRect(lr, leafStroke)
+                    canvas.drawLine(lr.left, lr.top, lr.left + 7f, lr.top + 7f, frameBorderPaint)
+                    canvas.drawLine(lr.right, lr.top, lr.right - 7f, lr.top + 7f, frameBorderPaint)
 
                     val opensRight = c.arrowDir == ArrowDir.LEFT
                     val hingeX = if (opensRight) lr.left else lr.right
@@ -1204,8 +1278,11 @@ private fun OuterFrame3D(
 ) {
     Box(modifier = modifier) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            val frameT = 9.dp.toPx()
+            val frameT = 10.dp.toPx()
             val frameBrush = profileColor.frameBrush()
+            val edgeColor = profileColor.dark().copy(alpha = 0.7f)
+            val isWood = profileColor == ProfileColor.GOLDEN_OAK
+
             drawRect(frameBrush, Offset.Zero, Size(size.width, frameT))
             drawRect(frameBrush, Offset.Zero, Size(frameT, size.height))
             drawRect(frameBrush, Offset(size.width - frameT, 0f), Size(frameT, size.height))
@@ -1223,8 +1300,38 @@ private fun OuterFrame3D(
             if (cursor < size.width) {
                 drawRect(frameBrush, Offset(cursor, size.height - frameT), Size(size.width - cursor, frameT))
             }
+
+            // 45° gönye birleşim çizgileri ve ince conta hattı
+            drawLine(edgeColor, Offset.Zero, Offset(frameT, frameT), strokeWidth = 1.4.dp.toPx())
+            drawLine(edgeColor, Offset(size.width, 0f), Offset(size.width - frameT, frameT), strokeWidth = 1.4.dp.toPx())
+            if (merged.none { it.startRatio <= 0.02f }) {
+                drawLine(edgeColor, Offset(0f, size.height), Offset(frameT, size.height - frameT), strokeWidth = 1.4.dp.toPx())
+            }
+            if (merged.none { it.endRatio >= 0.98f }) {
+                drawLine(edgeColor, Offset(size.width, size.height), Offset(size.width - frameT, size.height - frameT), strokeWidth = 1.4.dp.toPx())
+            }
+            drawRect(
+                color = edgeColor,
+                topLeft = Offset(frameT, frameT),
+                size = Size((size.width - frameT * 2f).coerceAtLeast(0f), (size.height - frameT * 2f).coerceAtLeast(0f)),
+                style = Stroke(width = 1.2.dp.toPx())
+            )
+
+            // Ahşap damarı (Altın Meşe)
+            if (isWood) {
+                var gx = 16.dp.toPx()
+                while (gx < size.width - 16.dp.toPx()) {
+                    drawLine(
+                        color = profileColor.dark().copy(alpha = 0.25f),
+                        start = Offset(gx, 1.dp.toPx()),
+                        end = Offset(gx + 14.dp.toPx(), frameT - 1.dp.toPx()),
+                        strokeWidth = 1.dp.toPx()
+                    )
+                    gx += 28.dp.toPx()
+                }
+            }
         }
-        Box(modifier = Modifier.fillMaxSize().padding(9.dp), content = content)
+        Box(modifier = Modifier.fillMaxSize().padding(10.dp), content = content)
     }
 }
 
@@ -1330,6 +1437,7 @@ private fun DragChip(
 private fun ProfileTree3D(
     node: CellNode,
     profileColor: ProfileColor,
+    isDoubleCita: Boolean,
     selectedId: String?,
     dropTargetId: String?,
     onSelect: (CellNode) -> Unit,
@@ -1344,9 +1452,17 @@ private fun ProfileTree3D(
             Column(modifier = Modifier.fillMaxSize()) {
                 node.children.forEachIndexed { idx, ch ->
                     Box(modifier = Modifier.weight((ch.heightMm.coerceAtLeast(1) / totalH).coerceAtLeast(0.05f)).fillMaxWidth()) {
-                        ProfileTree3D(ch, profileColor, selectedId, dropTargetId, onSelect, onEdit)
+                        ProfileTree3D(ch, profileColor, isDoubleCita, selectedId, dropTargetId, onSelect, onEdit)
                     }
-                    if (idx < node.children.lastIndex) Box(modifier = Modifier.fillMaxWidth().height(9.dp).background(profileColor.brushH()))
+                    if (idx < node.children.lastIndex) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(9.dp)
+                                .background(profileColor.brushH())
+                                .border(0.6.dp, profileColor.dark().copy(alpha = 0.55f))
+                        )
+                    }
                 }
             }
         } else {
@@ -1354,9 +1470,17 @@ private fun ProfileTree3D(
             Row(modifier = Modifier.fillMaxSize()) {
                 node.children.forEachIndexed { idx, ch ->
                     Box(modifier = Modifier.weight((ch.widthMm.coerceAtLeast(1) / totalW).coerceAtLeast(0.05f)).fillMaxHeight()) {
-                        ProfileTree3D(ch, profileColor, selectedId, dropTargetId, onSelect, onEdit)
+                        ProfileTree3D(ch, profileColor, isDoubleCita, selectedId, dropTargetId, onSelect, onEdit)
                     }
-                    if (idx < node.children.lastIndex) Box(modifier = Modifier.width(9.dp).fillMaxHeight().background(profileColor.brushV()))
+                    if (idx < node.children.lastIndex) {
+                        Box(
+                            modifier = Modifier
+                                .width(9.dp)
+                                .fillMaxHeight()
+                                .background(profileColor.brushV())
+                                .border(0.6.dp, profileColor.dark().copy(alpha = 0.55f))
+                        )
+                    }
                 }
             }
         }
@@ -1375,7 +1499,7 @@ private fun ProfileTree3D(
                 .pointerInput(node.id) { detectTapGestures(onTap = { onSelect(node) }, onLongPress = { onEdit(node) }) }
         ) {
             Canvas(modifier = Modifier.fillMaxSize()) {
-                drawAluminumGlass(size)
+                drawAluminumGlass(size, profileColor, isDoubleCita)
                 node.content?.let { drawRealisticDoorOrSash(it, profileColor) }
             }
             Text(
@@ -1394,7 +1518,7 @@ private fun ProfileTree3D(
     }
 }
 
-private fun DrawScope.drawAluminumGlass(size: Size) {
+private fun DrawScope.drawAluminumGlass(size: Size, profileColor: ProfileColor, isDoubleCita: Boolean) {
     drawRect(
         brush = Brush.linearGradient(
             colors = listOf(Color(0xFFCBD5E1), Color(0xFFE8F1F8), Color(0xFF94A3B8)),
@@ -1409,14 +1533,32 @@ private fun DrawScope.drawAluminumGlass(size: Size) {
         lineTo(0f, size.height)
         close()
     }
-    drawPath(gl, color = Color.White.copy(alpha = 0.32f))
-    drawRoundRect(
-        color = Color.White.copy(alpha = 0.45f),
-        topLeft = Offset(3f, 3f),
-        size = Size((size.width - 6f).coerceAtLeast(0f), (size.height - 6f).coerceAtLeast(0f)),
-        cornerRadius = CornerRadius(3f, 3f),
-        style = Stroke(width = 1.5f)
+    drawPath(gl, color = Color.White.copy(alpha = 0.34f))
+
+    // İç gölge ve fitil/çıta katmanı
+    drawRect(
+        color = Color.Black.copy(alpha = 0.14f),
+        topLeft = Offset(1.dp.toPx(), 1.dp.toPx()),
+        size = Size((size.width - 2.dp.toPx()).coerceAtLeast(0f), (size.height - 2.dp.toPx()).coerceAtLeast(0f)),
+        style = Stroke(width = 3.dp.toPx())
     )
+    val gasketColor = profileColor.dark().copy(alpha = 0.55f)
+    drawRoundRect(
+        color = gasketColor,
+        topLeft = Offset(3.dp.toPx(), 3.dp.toPx()),
+        size = Size((size.width - 6.dp.toPx()).coerceAtLeast(0f), (size.height - 6.dp.toPx()).coerceAtLeast(0f)),
+        cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+        style = Stroke(width = 1.2.dp.toPx())
+    )
+    if (isDoubleCita && size.width > 18.dp.toPx() && size.height > 18.dp.toPx()) {
+        drawRoundRect(
+            color = gasketColor,
+            topLeft = Offset(6.dp.toPx(), 6.dp.toPx()),
+            size = Size((size.width - 12.dp.toPx()).coerceAtLeast(0f), (size.height - 12.dp.toPx()).coerceAtLeast(0f)),
+            cornerRadius = CornerRadius(2.dp.toPx(), 2.dp.toPx()),
+            style = Stroke(width = 1.dp.toPx())
+        )
+    }
 }
 
 private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor, profileColor: ProfileColor) {
@@ -1436,6 +1578,10 @@ private fun DrawScope.drawRealisticDoorOrSash(content: SashOrDoor, profileColor:
         Size((w - 6.dp.toPx()).coerceAtLeast(0f), (h - 6.dp.toPx()).coerceAtLeast(0f)),
         style = Stroke(width = 2.dp.toPx())
     )
+    // Kanat köşelerinde 45° gönye çizgisi
+    val miter = 6.dp.toPx()
+    drawLine(outerColor, Offset(pad, pad), Offset(pad + miter, pad + miter), strokeWidth = 1.3.dp.toPx())
+    drawLine(outerColor, Offset(pad + w, pad), Offset(pad + w - miter, pad + miter), strokeWidth = 1.3.dp.toPx())
 
     val opensRight = content.arrowDir == ArrowDir.LEFT
     val hingeEdgeX = if (opensRight) pad else pad + w
@@ -1672,7 +1818,6 @@ private fun computeReport(pozlar: List<PozItem>, stockMm: Int): ProjectReport {
                     kanat += CutPiece("${poz.title}-KanatG", leafW)
                     kanat += CutPiece("${poz.title}-KanatG", leafW)
 
-                    // Kasa içi bini profili: eşiksiz kapıda 3 kenar, eşikli ise 4 kenar
                     bini += CutPiece("${poz.title}-BiniY", n.heightMm)
                     bini += CutPiece("${poz.title}-BiniY", n.heightMm)
                     bini += CutPiece("${poz.title}-BiniÜ", n.widthMm)
@@ -1680,7 +1825,6 @@ private fun computeReport(pozlar: List<PozItem>, stockMm: Int): ProjectReport {
                         bini += CutPiece("${poz.title}-BiniA", n.widthMm)
                     }
 
-                    // Kapı/kanat gözlerinde kasada çıta yok; çıta kanat/kapı içinden hesaplanır
                     addCitaForRect("${poz.title}-Kanat", leafW, leafH)
 
                     if (isDoor && !c.hasThreshold) {
